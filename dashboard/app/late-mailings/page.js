@@ -27,6 +27,7 @@ import { exportToCSV } from '../../lib/export';
 import { effectivePostage, isEstimatedPostage, isLdpMailMethod } from '../../lib/postage';
 import { OspreyOrderLink, OspreyDropLink } from '../../lib/ospreyLinks';
 import { HotJobButton, HotJobDialogs, saveHotJob, removeHotJob } from '../../components/HotJobs';
+import { ProofButton } from '../../components/ProofPreview';
 
 const fmt$ = (n) => n == null ? '—' : '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtK = (n) => n == null ? '—' : '$' + (Math.abs(n) / 1000).toFixed(1) + 'k';
@@ -1095,7 +1096,10 @@ export default function LateMailingsPage() {
                   <td className="px-3 py-1.5" style={{ color: 'var(--text-primary)' }}>{d.customer_name || '—'}</td>
                   <td className="px-3 py-1.5" style={{ color: 'var(--text-secondary)' }}>{d.product_category || '—'}</td>
                   <td className="px-3 py-1.5 font-mono" style={{ color: 'var(--text-muted)' }}>
-                    <OspreyOrderLink id={d.order_id} />
+                    <span style={{ whiteSpace: 'nowrap' }}>
+                      <OspreyOrderLink id={d.order_id} />
+                      <ProofButton orderId={d.order_id} />
+                    </span>
                   </td>
                   <td className="px-3 py-1.5 font-mono" style={{ color: 'var(--text-muted)' }}>
                     <OspreyDropLink id={d.mail_drop_id} />
