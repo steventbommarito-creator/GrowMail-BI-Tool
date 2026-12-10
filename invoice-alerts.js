@@ -30,6 +30,12 @@ const RECIPIENTS = ['steveb@growmail.com', 'chrise@growmail.com', 'kathil@growma
 const FROM = 'GrowMail Invoicing <invoicing@growmail.com>';
 const REPLY_TO = 'steveb@growmail.com';
 const EXCLUDED_CUSTOMERS = /^valassis/i;
+// One-off drops (mail IDs) that get no alert even though the customer is on
+// terms, e.g. an order pre-paid by credit card. Keep in sync with
+// dashboard/app/invoicing/page.js.
+const EXCLUDED_DROPS = new Set([
+  '280416', // Summit Marketing, order 406685 — pre-paid with a credit card
+]);
 const MAX_EMAILS_PER_RUN = 60;   // flood guard; anything past this waits for the next run
 const OSPREY_API = 'https://api.onebrand.io/api/v1';
 const OSPREY_ORDER_URL = 'https://osprey.onebrand.io/orders/';
@@ -170,6 +176,7 @@ async function main() {
   const pending = drops.filter((d) =>
     !isPrepayOrUnknown(terms[d.customer_id]) &&
     !EXCLUDED_CUSTOMERS.test((d.customer_name || '').trim()) &&
+    !EXCLUDED_DROPS.has(String(d.mail_drop_id)) &&
     !done.has(d.mail_drop_id));
   console.log(`[invoice-alerts] ${pending.length} completed terms drop(s) to check (${BACKFILL ? 'backfill' : DRY_RUN ? 'dry run' : 'live'}).`);
 

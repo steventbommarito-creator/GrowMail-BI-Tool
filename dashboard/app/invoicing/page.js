@@ -31,6 +31,11 @@ const fmtStamp = (iso) => iso
 
 const REPORT_START = '2026-10-20';
 const EXCLUDED_CUSTOMERS = /^valassis/i;
+// One-off drops (mail IDs) left off the report even though the customer is on
+// terms, e.g. an order pre-paid by credit card. Keep in sync with invoice-alerts.js.
+const EXCLUDED_DROPS = new Set([
+  '280416', // Summit Marketing, order 406685 — pre-paid with a credit card
+]);
 const fmt$ = (n) => (Number(n) || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 const VIEWS = [
@@ -100,7 +105,7 @@ export default function InvoicingPage() {
 
         setRows(drops
           .map(d => ({ ...d, term: terms[d.customer_id] || 'PrePay', invoice: `${d.order_id}-${d.mail_drop_id}` }))
-          .filter(d => d.term !== 'PrePay' && !EXCLUDED_CUSTOMERS.test((d.customer_name || '').trim()))
+          .filter(d => d.term !== 'PrePay' && !EXCLUDED_CUSTOMERS.test((d.customer_name || '').trim()) && !EXCLUDED_DROPS.has(String(d.mail_drop_id)))
           .sort((a, b) => (b.drop_act_date || '').localeCompare(a.drop_act_date || '') || a.invoice.localeCompare(b.invoice)));
       } catch (e) {
         setError(e.message);
