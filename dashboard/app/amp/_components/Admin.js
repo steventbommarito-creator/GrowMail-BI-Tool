@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, contrast, day, money, num, rate, textOn, themeVars } from '../_lib/ui.js';
-import { PRODUCTS, PRODUCT_NAMES, sizeSupports } from '../_lib/rules.js';
+import { LDP_MIN, PRODUCTS, PRODUCT_NAMES, sizeSupports } from '../_lib/rules.js';
 import { rateFor } from '../_lib/pricing.js';
 
 const TABS = ['Partners', 'Platform', 'Test quote', 'Orders', 'Activity'];
@@ -10,7 +10,7 @@ const STATUS = {
   handed_off: 'At checkout', customer_paid: 'Paid', in_fulfillment: 'In production', completed: 'Completed', expired: 'Expired', cancelled: 'Cancelled', action_required: 'Needs attention',
   pending: 'Waiting', held: 'Ready to book', booked: 'Booked',
 };
-const COLORS = { primary: 'Buttons', route: 'Route', selected: 'Selected route', atz: 'Shared mail outline', ldp: 'Shared mail tag' };
+const COLORS = { primary: 'Buttons', route: 'Route', selected: 'Selected route', atz: 'Discount Zone outline', ldp: 'Discount Zone price' };
 const clone = (v) => structuredClone(v);
 
 // Number inputs save as you type and tidy up when you leave the field.
@@ -95,12 +95,12 @@ function PartnerForm({ partner, platform, reload }) {
     </tbody></table></div>
       <fieldset className="chips"><legend>Sizes offered</legend>{platform.sizes.filter((s) => s.active).map((s) => <label key={s.id} className="check"><input type="checkbox" checked={c.sizes.includes(s.id)} onChange={(e) => cfg((x) => { x.sizes = e.target.checked ? [...x.sizes, s.id] : x.sizes.filter((y) => y !== s.id); })} /> {s.label}</label>)}</fieldset></div>
 
-    <div className="card"><h2>Selling prices</h2><p className="muted">Per piece, for printing. Every piece gets the price for the order’s full quantity. LDP includes postage.</p>
+    <div className="card"><h2>Selling prices</h2><p className="muted">Per piece, for printing. Every piece gets the price for the order’s full quantity. Discount Zone includes postage.</p>
       {violations && <div className="notice error" role="alert">Fix these before publishing: {violations.slice(0, 6).map((v) => `${v.product} ${v.sizeId} at ${num(v.qty)}+ is ${rate(v.sell)}, floor ${rate(v.floor)}`).join('; ')}{violations.length > 6 ? `; and ${violations.length - 6} more` : ''}.</div>}
       {PRODUCTS.map((p) => c.products[p].enabled && <PriceTable key={p} title={PRODUCT_NAMES[p]} product={p} sizes={sizes} table={c.sell[p]} floor={enforced(p) ? platform.floor[p] : null} onChange={(t) => cfg((x) => { x.sell[p] = t; })} />)}
       <div className="grid4">
         <label>Address list, per piece<Dollars label="List fee" value={c.list_fee} bad={c.list_fee < platform.list_fee.floor} onChange={(v) => cfg((x) => { x.list_fee = v; })} /><small>Floor {rate(platform.list_fee.floor)}</small></label>
-        <label>LDP express surcharge<Dollars label="Express surcharge" value={c.express} bad={c.express < platform.express.floor} onChange={(v) => cfg((x) => { x.express = v; })} /><small>Floor {rate(platform.express.floor)}</small></label>
+        <label>Discount Zone express surcharge<Dollars label="Express surcharge" value={c.express} bad={c.express < platform.express.floor} onChange={(v) => cfg((x) => { x.express = v; })} /><small>Floor {rate(platform.express.floor)}</small></label>
         {['EDDM', 'SATURATION'].map((p) => <label key={p}>{PRODUCT_NAMES[p]} postage{c.products[p].fulfillment === 'platform' ? <span className="given">{rate(platform.postage[p])} (platform rate)</span> : <Dollars label={`${p} postage`} value={c.postage[p]} onChange={(v) => cfg((x) => { x.postage[p] = v; })} />}</label>)}
       </div></div>
 
@@ -124,20 +124,20 @@ function PlatformForm({ platform, reload }) {
     <div className="card"><h2>Google Maps</h2><label>Browser key<input value={c.google_maps_key} autoComplete="off" spellCheck="false" placeholder="Not set. The builder uses OpenStreetMap." onChange={(e) => cfg((x) => { x.google_maps_key = e.target.value; })} /></label>
       <p className="muted">Map keys are visible to anyone using the builder. In Google Cloud, limit this one to tools.growmail.com and the Maps JavaScript API before publishing.</p></div>
     <div className="card"><h2>Rules</h2><div className="grid4">
-      {PRODUCTS.map((p) => <label key={p}>{PRODUCT_NAMES[p]} minimum<Whole label={`${p} minimum`} value={c.minimums[p]} onChange={(v) => cfg((x) => { x.minimums[p] = v; })} /></label>)}
+      {PRODUCTS.map((p) => <label key={p}>{PRODUCT_NAMES[p]} minimum<Whole label={`${p} minimum`} value={c.minimums[p]} onChange={(v) => cfg((x) => { x.minimums[p] = v; })} />{p === 'LDP' && <small>Can’t go below {num(LDP_MIN)}</small>}</label>)}
       {['EDDM', 'SATURATION'].map((p) => <label key={p}>{PRODUCT_NAMES[p]} lead time, business days<Whole label={`${p} lead time`} value={c.lead_days[p]} onChange={(v) => cfg((x) => { x.lead_days[p] = v; })} /></label>)}
       <label>Quote lasts, days<Whole label="Quote days" value={c.quote_days} onChange={(v) => cfg((x) => { x.quote_days = v; })} /></label>
-      <label>LDP hold at checkout, minutes<Whole label="Hold minutes" value={c.hold_minutes} onChange={(v) => cfg((x) => { x.hold_minutes = v; })} /></label></div>
+      <label>Discount Zone hold at checkout, minutes<Whole label="Hold minutes" value={c.hold_minutes} onChange={(v) => cfg((x) => { x.hold_minutes = v; })} /></label></div>
       <fieldset className="chips"><legend>Sizes in the catalog</legend>{c.sizes.map((s, i) => <label key={s.id} className="check"><input type="checkbox" checked={s.active} onChange={(e) => cfg((x) => { x.sizes[i].active = e.target.checked; })} /> {s.label}</label>)}</fieldset>
       <label className="check"><input type="checkbox" checked={c.sample_pricing} onChange={(e) => cfg((x) => { x.sample_pricing = e.target.checked; })} /> Show the “Sample pricing” notice in builders</label>
-      <p className="muted">LDP proof deadlines are loaded through the week of {day(c.calendar.at(-1)[0])}, {c.calendar.at(-1)[0].slice(0, 4)}.</p></div>
-    <div className="card"><h2>Floor prices</h2><p className="muted">What partners owe the platform, per piece. LDP includes postage.</p>
+      <p className="muted">Discount Zone proof deadlines are loaded through the week of {day(c.calendar.at(-1)[0])}, {c.calendar.at(-1)[0].slice(0, 4)}.</p></div>
+    <div className="card"><h2>Floor prices</h2><p className="muted">What partners owe the platform, per piece. Discount Zone includes postage.</p>
       {PRODUCTS.map((p) => <PriceTable key={p} title={`${PRODUCT_NAMES[p]} floor`} product={p} sizes={c.sizes} table={c.floor[p]} onChange={(t) => cfg((x) => { x.floor[p] = t; })} />)}</div>
     <details className="card"><summary>Platform cost (never shown to partners)</summary>
       {PRODUCTS.map((p) => <PriceTable key={p} title={`${PRODUCT_NAMES[p]} cost`} product={p} sizes={c.sizes} table={c.cost[p]} onChange={(t) => cfg((x) => { x.cost[p] = t; })} />)}</details>
     <div className="card"><h2>Postage and fees</h2><div className="grid4">
       {['EDDM', 'SATURATION'].map((p) => <label key={p}>{PRODUCT_NAMES[p]} postage<Dollars label={`${p} postage`} value={c.postage[p]} onChange={(v) => cfg((x) => { x.postage[p] = v; })} /></label>)}
-      {pair('list_fee', 'Address list')}{pair('express', 'LDP express')}</div></div>
+      {pair('list_fee', 'Address list')}{pair('express', 'Discount Zone express')}</div></div>
     {bar}
   </>;
 }
@@ -154,7 +154,7 @@ function TestQuote({ partners, platform }) {
       <label>Product<select value={f.product} onChange={up('product')}>{PRODUCTS.map((x) => <option key={x} value={x}>{PRODUCT_NAMES[x]}</option>)}</select></label>
       <label>Size<select value={f.sizeId} onChange={up('sizeId')}>{platform.sizes.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
       <label>Homes<input type="number" min="1" required value={f.qty} onChange={up('qty')} /></label>
-      <label className="check"><input type="checkbox" checked={f.express} onChange={up('express')} /> LDP express week</label><button className="btn">Get price</button></form>
+      <label className="check"><input type="checkbox" checked={f.express} onChange={up('express')} /> Discount Zone express week</label><button className="btn">Get price</button></form>
     {r && !r.ok && <div className="notice warn">{r.reason}</div>}
     {p && <><div className="scroll"><table className="lines wide"><thead><tr><th>Line</th><th className="n">Sell rate</th><th className="n">Sell</th><th className="n">Floor rate</th><th className="n">Owed to platform</th><th className="n">Cost</th></tr></thead>
       <tbody>{p.lines.map((l) => <tr key={l.type}><td>{l.type.replace('_', ' ')}</td><td className="n">{rate(l.sell)}</td><td className="n">{money(l.sell_cents)}</td><td className="n">{rate(l.floor)}</td><td className="n">{l.owed ? money(l.floor_cents) : '–'}</td><td className="n">{l.owed ? money(l.cost_cents) : '–'}</td></tr>)}
@@ -171,7 +171,7 @@ function Order({ o, name, reload }) {
   return <article className="card"><div className="row between"><h2>{o.id.slice(0, 8).toUpperCase()} <small>{name}, {new Date(o.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</small></h2><em className={`tag ${o.status === 'action_required' ? 'warn' : 'ok'}`}>{STATUS[o.status]}</em></div>
     <p>Customer total <b>{money(o.total_cents)}</b>. Partner owes the platform <b>{money(o.wholesale_cents)}</b>.</p>
     <ul className="parts">{o.portions.map((p) => <li key={p.id}><b>{PRODUCT_NAMES[p.product]}</b> {num(p.qty)} homes, {p.sizeId}, {p.in_home_week ? `${p.atzs.join(', ')}, week of ${day(p.in_home_week)}, proof by ${day(p.proof_deadline)}` : `mails ${day(p.mail_date)}`}, made by the {p.fulfilled_by}. {STATUS[p.status]}{p.confirmation ? ` (${p.confirmation})` : ''}</li>)}</ul>
-    {toBook && <div className="book"><p className="muted">Book this LDP in the current system, then record the confirmation number here. This page doesn’t book it for you.</p>
+    {toBook && <div className="book"><p className="muted">Book this Discount Zone (LDP) mail in the current system, then record the confirmation number here. This page doesn’t book it for you.</p>
       <div className="row"><button type="button" className="ghost" onClick={() => act(async () => { const r = await api('admin/recheck', { id: o.id }); return r.missing.length ? `No longer open: ${r.missing.join(', ')}.` : 'Still open for every area.'; })}>Check availability</button>
         <input aria-label="Confirmation number" placeholder="Confirmation number" value={ref} onChange={(e) => setRef(e.target.value)} /><button type="button" className="btn" disabled={!ref.trim()} onClick={() => act(async () => { await api('admin/book', { id: o.id, confirmation: ref }); await reload(); })}>Record booking</button></div></div>}
     <p role="status" className="muted">{msg}</p></article>;

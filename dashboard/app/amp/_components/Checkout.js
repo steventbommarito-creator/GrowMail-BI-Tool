@@ -24,7 +24,7 @@ export default function Checkout({ token }) {
       <div className="narrow">
         <p className="sample">Mock checkout. A real partner would show its own page here. No card is charged.</p>
         <h1>{order.status === 'handed_off' ? 'Checkout' : problem ? 'Your order needs attention' : 'Order placed'}</h1>
-        {problem && <p>The shared mail space was taken before payment finished. We’ll contact you with other weeks.</p>}
+        {problem && <p>The Discount Zone space was taken before payment finished. We’ll contact you with other weeks.</p>}
         {order.status !== 'handed_off' && !problem && <p>Thanks. Order {order.id.slice(0, 8).toUpperCase()} is in and the next step is your artwork.</p>}
         <div className="card">
           {order.portions.map((p) => <div className="row between item" key={p.product}><span><b>{PRODUCT_NAMES[p.product]}</b><small>{num(p.qty)} homes, arrives about {day(p.arrives[0])} to {day(p.arrives[1])}</small></span><b>{money(p.sell_cents)}</b></div>)}

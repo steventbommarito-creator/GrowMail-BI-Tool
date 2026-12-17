@@ -1,6 +1,6 @@
 // Starting catalog and demo partners. EVERY RATE HERE IS A MADE-UP PLACEHOLDER.
 import { LDP_CALENDAR } from './calendar.js';
-import { eddmSizeOk, LDP_SIZE } from './rules.js';
+import { eddmSizeOk, LDP_SIZE, LDP_MIN } from './rules.js';
 
 const $ = (d) => Math.round(d * 1e6);
 
@@ -29,7 +29,7 @@ export const DEFAULT_PLATFORM = {
   sample_pricing: true,
   google_maps_key: '',
   sizes: SIZES,
-  minimums: { EDDM: 200, SATURATION: 200, LDP: 5000 },
+  minimums: { EDDM: 200, SATURATION: 200, LDP: LDP_MIN },
   lead_days: { EDDM: 10, SATURATION: 12 },
   cost: layer(0.67, [0.22, 0.212, 0.205]),
   floor: layer(0.834, [0.26, 0.25, 0.24]),
@@ -73,7 +73,8 @@ export const DEFAULT_PARTNERS = [
       postage: { EDDM: $(0.26), SATURATION: $(0.255) },
       list_fee: $(0.025), express: $(0.05), minimums: {},
       button: 'Send to Sunrise',
-      theme: { primary: '#B23A1E', accent: '#E8871E', route: '#B08968', selected: '#D1491F', atz: '#6B2D5C', ldp: '#1F8A8A', radius: 6 },
+      // UPrinting's blue and green, sampled from their logo.
+      theme: { primary: '#155C8F', accent: '#156324', route: '#8FB3CC', selected: '#2E8B40', atz: '#155C8F', ldp: '#156324', radius: 4 },
     },
   },
 ];

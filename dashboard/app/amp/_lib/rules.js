@@ -3,7 +3,10 @@ export const ROUTE_RE = /^\d{5}[A-Z]\d{3}$/;
 export const ZIP_RE = /^\d{5}$/;
 export const LDP_SIZE = '8.375x5.5';
 export const PRODUCTS = ['EDDM', 'SATURATION', 'LDP'];
-export const PRODUCT_NAMES = { EDDM: 'EDDM', SATURATION: 'Saturation', LDP: 'LDP shared mail', BLEND: 'LDP + Saturation' };
+export const PRODUCT_NAMES = { EDDM: 'EDDM', SATURATION: 'Saturation', LDP: 'Discount Zone', BLEND: 'Discount Zone + Saturation' };
+// Customers see LDP as "Discount Zone". The code and database keep the name LDP.
+// No setting can take its minimum below this.
+export const LDP_MIN = 10000;
 
 // EDDM: length > 10.5" OR height > 6.125" OR thickness > 0.25", within 15 x 12 x 0.75.
 export function eddmSizeOk({ w, h, t = 0.01 }) {
@@ -21,7 +24,7 @@ export function sizeSupports(size, product) {
 
 // Partners may raise a minimum on platform-made work, never lower it.
 export function minimumFor(product, platform, partner) {
-  const base = platform.minimums[product] ?? 0;
+  const base = Math.max(platform.minimums[product] ?? 0, product === 'LDP' ? LDP_MIN : 0);
   const own = partner.minimums?.[product];
   if (own == null) return base;
   return partner.products[product].fulfillment === 'platform' ? Math.max(base, own) : own;

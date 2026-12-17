@@ -77,3 +77,32 @@ export function splitSelection(selected, atzs, open) {
   out.coverage = out.selectedHomes ? out.coveredHomes / out.selectedHomes : 0;
   return out;
 }
+
+/**
+ * "Do it for me": choose whole zones that reach the minimum in one week.
+ * zones: [{ code, homes, dist, total, have, haveHomes }] where have is how many
+ * of its routes the customer already picked. weeks: [{ week, type, open:Set }].
+ * Keeps zones already finished, then finishes started ones, then adds the nearest.
+ */
+export function planZones(zones, weeks, min) {
+  const plans = [];
+  for (const w of weeks) {
+    const open = zones.filter((z) => w.open.has(z.code) && z.homes > 0);
+    const full = open.filter((z) => z.have && z.have === z.total);
+    const started = open.filter((z) => z.have && z.have < z.total).sort((a, b) => b.have / b.total - a.have / a.total || a.dist - b.dist);
+    const fresh = open.filter((z) => !z.have).sort((a, b) => a.dist - b.dist);
+    let homes = full.reduce((a, z) => a + z.homes, 0);
+    let added = [];
+    for (const z of [...started, ...fresh]) {
+      if (homes >= min) break;
+      added.push(z); homes += z.homes;
+    }
+    if (homes < min) continue;
+    // Drop anything that turned out not to be needed, farthest choice first.
+    for (const z of [...added].reverse()) if (homes - z.homes >= min) { added = added.filter((x) => x !== z); homes -= z.homes; }
+    const picked = [...full, ...added];
+    plans.push({ week: w.week, type: w.type, codes: picked.map((z) => z.code), homes, kept: picked.reduce((a, z) => a + z.haveHomes, 0) });
+  }
+  // Keep the most of what the customer chose, then avoid express weeks, then go soonest.
+  return plans.sort((a, b) => b.kept - a.kept || (a.type === 'express') - (b.type === 'express') || a.week.localeCompare(b.week));
+}

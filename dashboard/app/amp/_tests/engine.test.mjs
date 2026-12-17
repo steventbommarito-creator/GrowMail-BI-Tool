@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { amountCents, rateFor, priceOrder, pricePortion, floorViolations } from '../_lib/pricing.js';
 import { eddmSizeOk, minimumFor, lockProducts } from '../_lib/rules.js';
-import { sellingWindow, splitSelection, todayET, mailDateFor, addBusinessDays } from '../_lib/ldp.js';
+import { sellingWindow, splitSelection, todayET, mailDateFor, addBusinessDays, planZones } from '../_lib/ldp.js';
 import { LDP_CALENDAR } from '../_lib/calendar.js';
 import { DEFAULT_PLATFORM, DEFAULT_PARTNERS } from '../_lib/defaults.js';
 import { parseAvailability } from '../_lib/adc.js';
@@ -132,4 +132,27 @@ test('census: routes blend the block groups they overlap, by households', () => 
   assert.equal(estimateRoute(box(5, 6), groups), null);
   const p = parseRow(['-666666666', '40', null, '200', '150', '200', '50', '100', '10', '10', '5', '5']);
   assert.deepEqual([p.income, p.age, p.value, p.owner, p.kids, p.college], [null, 40, null, 75, 25, 30]);
+});
+test('Discount Zone minimum never drops below 10,000', () => {
+  const partner = (n) => ({ products: { LDP: { fulfillment: 'platform' } }, minimums: { LDP: n } });
+  const m = (pl, n) => minimumFor('LDP', { minimums: { LDP: pl } }, partner(n));
+  assert.deepEqual([m(5000), m(5000, 3000), m(12000), m(10000, 15000)], [10000, 10000, 12000, 15000]);
+});
+test('do it for me: picks whole open zones that reach the minimum', () => {
+  const z = (code, homes, dist, have = 0, total = 4) => ({ code, homes, dist, have, total, haveHomes: (homes * have) / total });
+  const wk = (week, type, ...codes) => ({ week, type, open: new Set(codes) });
+  // Nearest first, and only as many as needed.
+  let p = planZones([z('A', 6000, 1), z('B', 5000, 2), z('C', 9000, 3)], [wk('2027-02-21', 'standard', 'A', 'B', 'C')], 10000)[0];
+  assert.deepEqual([p.codes, p.homes], [['A', 'B'], 11000]);
+  // A small near zone that isn't needed once a bigger one is in gets dropped.
+  p = planZones([z('A', 500, 1), z('B', 12000, 2)], [wk('2027-02-21', 'standard', 'A', 'B')], 10000)[0];
+  assert.deepEqual(p.codes, ['B']);
+  // Finished zones stay, started zones beat closer untouched ones.
+  p = planZones([z('A', 6000, 5, 4), z('B', 5000, 6, 2), z('C', 5000, 1)], [wk('2027-02-21', 'standard', 'A', 'B', 'C')], 10000)[0];
+  assert.deepEqual(p.codes, ['A', 'B']);
+  // Closed zones don't count, and 9,999 isn't enough.
+  assert.deepEqual(planZones([z('A', 9999, 1), z('B', 5000, 2)], [wk('2027-02-21', 'standard', 'A')], 10000), []);
+  // Soonest normal week wins over an earlier express week.
+  p = planZones([z('A', 12000, 1)], [wk('2027-01-10', 'express', 'A'), wk('2027-01-24', 'standard', 'A'), wk('2027-02-21', 'standard', 'A')], 10000)[0];
+  assert.equal(p.week, '2027-01-24');
 });

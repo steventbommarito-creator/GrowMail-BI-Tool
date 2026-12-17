@@ -82,6 +82,24 @@ export async function routeProps(ids) {
   return ids.map((id) => routeCache.get(id)?.v).filter(Boolean);
 }
 
+// Center of a shape's bounding box. Close enough for "which zone is nearer".
+function middle(g) {
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  const walk = (c) => {
+    if (typeof c[0] !== 'number') return c.forEach(walk);
+    b[0] = Math.min(b[0], c[0]); b[1] = Math.min(b[1], c[1]); b[2] = Math.max(b[2], c[0]); b[3] = Math.max(b[3], c[1]);
+    return undefined;
+  };
+  walk(g.coordinates);
+  return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+}
+
+// LDP zones touching a circle, for areas too small to reach the minimum alone.
+export async function zonesNear(center, miles) {
+  const found = await geo(`/atzs?wkt=${encodeURIComponent(circleWkt({ lon: center[0], lat: center[1] }, miles))}`);
+  return found.filter((f) => f.properties?.is_vdp && f.properties.is_available).map((f) => f.properties.geocode);
+}
+
 // ATZ records plus each one's complete route list.
 export async function atzInfo(codes) {
   const need = codes.filter((c) => !fresh(atzCache.get(c), HOUR));
@@ -91,7 +109,7 @@ export async function atzInfo(codes) {
     for (const f of records) {
       const p = f.properties;
       put(atzCache, p.geocode, {
-        code: p.geocode, homes: n(p.residential), ldp: !!(p.is_vdp && p.is_available),
+        code: p.geocode, homes: n(p.residential), ldp: !!(p.is_vdp && p.is_available), at: f.geometry ? middle(f.geometry) : null,
         routes: members.filter((r) => r.atz === p.geocode).map(({ id, homes }) => ({ id, homes })),
       });
     }

@@ -2,18 +2,25 @@
 import { createHash, randomBytes } from 'node:crypto';
 import * as adc from './adc.js';
 import { store } from './store.js';
+import { LDP_MIN } from './rules.js';
 import { censusFor, CENSUS_LABEL } from './census.js';
 import { priceOrder, floorViolations } from './pricing.js';
 import { ROUTE_RE, ZIP_RE, LDP_SIZE, PRODUCTS, sizeSupports, minimumFor, lockProducts } from './rules.js';
-import { addBusinessDays, addDays, mailDateFor, sellingWindow, splitSelection, todayET, upcomingWeeks } from './ldp.js';
+import { addBusinessDays, addDays, mailDateFor, sellingWindow, splitSelection, todayET, upcomingWeeks, planZones } from './ldp.js';
 
 const { AppError } = adc;
 const MAX_ROUTES = 1500;
 const WEEKS = 20;
 const bad = (msg) => { throw new AppError(400, msg); };
 
+async function getPlatform() {
+  const p = await store().platform();
+  p.config.minimums.LDP = Math.max(LDP_MIN, p.config.minimums.LDP ?? 0);
+  return p;
+}
+
 export async function loadPartner(id) {
-  const [platform, partners] = await Promise.all([store().platform(), store().partners()]);
+  const [platform, partners] = await Promise.all([getPlatform(), store().partners()]);
   const partner = partners.find((p) => p.id === id);
   if (!partner) throw new AppError(404, "This order builder doesn't exist.");
   if (partner.status !== 'active') throw new AppError(403, "This order builder isn't taking new orders right now.");
@@ -31,15 +38,17 @@ export async function publicConfig(id) {
     id, name: c.partner.name, theme: c.config.theme, button: c.config.button,
     sample: !!c.platform.sample_pricing, mapKey: c.platform.google_maps_key || null,
     sizes: activeSizes(c).map((s) => ({ ...s, products: PRODUCTS.filter((p) => supports(c, s, p)) })).filter((s) => s.products.length),
-    ldp: offered(c.config, 'LDP') && c.config.sizes.includes(LDP_SIZE), ldpSize: LDP_SIZE, quoteDays: c.platform.quote_days,
+    ldp: offered(c.config, 'LDP') && c.config.sizes.includes(LDP_SIZE), ldpSize: LDP_SIZE, ldpMin: minimumFor('LDP', c.platform, c.config), quoteDays: c.platform.quote_days,
   };
 }
 
+const codesOk = (v, max) => Array.isArray(v) && v.length <= max && v.every((c) => typeof c === 'string' && /^[A-Z0-9]{5,12}$/.test(c));
+
 export async function searchArea(body) {
   let routes, center = null;
-  if (body.atz) {
-    if (typeof body.atz !== 'string' || !/^[A-Z0-9]{5,12}$/.test(body.atz)) bad('Unknown area.');
-    routes = await adc.routesByAtz([body.atz]);
+  if (body.atzs) {
+    if (!codesOk(body.atzs, 60) || !body.atzs.length) bad('Unknown zone.');
+    routes = await adc.routesByAtz(body.atzs);
   } else if (body.zips) {
     const zips = [...new Set(body.zips)];
     if (!zips.length || zips.length > 200 || !zips.every((z) => typeof z === 'string' && ZIP_RE.test(z))) bad('Enter up to 200 five-digit ZIP codes.');
@@ -144,14 +153,14 @@ function makeCard(ctx, key, size, info) {
     const blend = key === 'BLEND';
     const p = ctx.config.products;
     if (blend && !(p.LDP.allow_blend && p.SATURATION.allow_blend && supports(ctx, { id: LDP_SIZE }, 'SATURATION') && ctx.config.sizes.includes(LDP_SIZE))) return null;
-    if (ctx.ldpDown) return blend ? null : no("LDP availability can't be checked right now. EDDM and Saturation still work.");
-    if (!Object.values(ctx.atzs).some((a) => a.ldp)) return blend ? null : no("LDP isn't offered in this area.");
-    if (size.id !== LDP_SIZE) return blend ? null : no('LDP is only printed at 8.375 × 5.5.', sizeFix('LDP'));
+    if (ctx.ldpDown) return blend ? null : no("Discount Zones can't be checked right now. EDDM and Saturation still work.");
+    if (!Object.values(ctx.atzs).some((a) => a.ldp)) return blend ? null : no("There's no Discount Zone in this area.");
+    if (size.id !== LDP_SIZE) return blend ? null : no('Discount Zone mail is only printed at 8.375 × 5.5.', sizeFix('LDP'));
     const anyOpen = split.ldp.length || split.partial.length;
-    if (!window || !anyOpen) return blend ? null : no("LDP isn't open in this area that week.");
-    if (!split.ldp.length) return blend ? null : no('LDP is sold by whole area, and none of your areas is fully selected.');
+    if (!window || !anyOpen) return blend ? null : no("No Discount Zone here is open that week.");
+    if (!split.ldp.length) return blend ? null : no('A Discount Zone needs every route in the zone, and none of yours is complete.');
     const short = meets('LDP', split.ldpQty);
-    if (short) return blend ? null : no(`LDP ${short}`);
+    if (short) return blend ? null : no(`A Discount Zone ${short}`);
     if (blend) {
       if (!split.rest.length) return null;
       if (!info.mailable('SATURATION')) return no("There isn't enough time to mail the Saturation part for that week.");
@@ -159,7 +168,7 @@ function makeCard(ctx, key, size, info) {
       if (restShort) return no(`The Saturation part ${restShort}`, [{ label: `Drop those ${split.rest.length} routes`, remove: ids(split.rest) }]);
       portions = [ldpPortion(), satPortion(split.rest, split.restQty)];
     } else {
-      if (split.rest.length) return no(`LDP covers ${num(split.coveredHomes)} of your ${num(split.selectedHomes)} homes that week.`, [{ label: 'Keep only the LDP homes', remove: ids(split.rest) }]);
+      if (split.rest.length) return no(`Discount Zones cover ${num(split.coveredHomes)} of your ${num(split.selectedHomes)} homes that week.`, [{ label: 'Keep only the Discount Zone homes', remove: ids(split.rest) }]);
       portions = [ldpPortion()];
     }
   }
@@ -183,48 +192,103 @@ function publicCard(c) {
 
 const CARD_KEYS = ['LDP', 'BLEND', 'EDDM', 'SATURATION'];
 
-export async function weeksFor({ partner, routes, sizeId }) {
-  const ctx = await context(partner, routes);
-  const size = sizeOf(ctx, sizeId);
-  return {
-    ldpDown: ctx.ldpDown,
-    weeks: ctx.weeks.map((w) => {
-      const i = weekInfo(ctx, w);
-      return {
-        week: w, mail_date: i.mail, mailable: ['EDDM', 'SATURATION'].some((p) => supports(ctx, size, p) && i.mailable(p)),
-        ldp: sizeId === LDP_SIZE && i.window ? { coverage: i.split.coverage, partial: i.split.partial.length, type: i.window.type, deadline: i.window.deadline } : null,
-      };
-    }).filter((w) => w.mailable || w.ldp?.coverage > 0),
-  };
-}
-
 function sizeOf(ctx, sizeId) {
   return activeSizes(ctx).find((s) => s.id === sizeId) ?? bad("That size isn't offered.");
 }
 
-export async function optionsFor({ partner, routes, sizeId, week }) {
+// Every option for every week, so the calendar can show prices side by side.
+export async function calendarFor({ partner, routes, sizeId }) {
   const ctx = await context(partner, routes);
   const size = sizeOf(ctx, sizeId);
-  if (!ctx.weeks.includes(week)) bad('Choose a week from the list.');
-  const info = weekInfo(ctx, week);
-  const cards = CARD_KEYS.map((k) => publicCard(makeCard(ctx, k, size, info))).filter(Boolean);
+  // A product that can't use the chosen size is priced at the first one it can,
+  // so every product can be compared. The card says which size it is.
+  const zoneSize = activeSizes(ctx).find((s) => s.id === LDP_SIZE);
+  const sizeFor = (k) => (k === 'BLEND' || k === 'LDP' ? zoneSize : supports(ctx, size, k) ? size : activeSizes(ctx).find((s) => supports(ctx, s, k))) ?? size;
+  const weeks = ctx.weeks.map((week) => {
+    const info = weekInfo(ctx, week);
+    const cards = CARD_KEYS.map((k) => { const s = sizeFor(k); const card = publicCard(makeCard(ctx, k, s, info)); return card && { ...card, sizeId: s.id }; }).filter(Boolean);
+    // What would finishing each partly selected zone do to the price?
+    const complete = !zoneSize ? [] : info.split.partial.sort((x, y) => x.extraHomes - y.extraHomes).slice(0, 4).map((p) => {
+      const add = new Set(p.missing);
+      const grown = { ...ctx, selected: [...ctx.selected, ...ctx.atzs[p.code].routes.filter((r) => add.has(r.id)).map((r) => ({ ...r, atz: p.code }))] };
+      const after = weekInfo(grown, week);
+      const best = ['LDP', 'BLEND'].map((k) => makeCard(grown, k, zoneSize, after)).find((x) => x?.eligible);
+      return best && { code: p.code, missing: p.missing, extraHomes: p.extraHomes, total_cents: best.total_cents, homes: best.homes, key: best.key };
+    }).filter(Boolean);
+    return { week, express: info.window?.type === 'express', cards, complete };
+  });
+  return { weeks, ldpDown: ctx.ldpDown, today: ctx.today };
+}
 
-  let otherWeeks = [], complete = [];
-  if (size.id === LDP_SIZE && !ctx.ldpDown) {
-    otherWeeks = ctx.weeks.map((w) => weekInfo(ctx, w))
-      .filter((i) => i.split.coverage > info.split.coverage)
-      .sort((a, b) => b.split.coverage - a.split.coverage || a.week.localeCompare(b.week))
-      .slice(0, 3).map((i) => ({ week: i.week, coverage: i.split.coverage }));
-    // What would finishing each partly selected area do to the total?
-    for (const p of info.split.partial.sort((a, b) => a.extraHomes - b.extraHomes).slice(0, 4)) {
-      const grown = [...ctx.selected, ...(await adc.routeProps(p.missing))];
-      const ctx2 = { ...ctx, selected: grown };
-      const i2 = weekInfo(ctx2, week);
-      const best = ['LDP', 'BLEND'].map((k) => makeCard(ctx2, k, size, i2)).find((x) => x?.eligible);
-      complete.push({ code: p.code, have: p.have, total: p.total, missing: p.missing, extraHomes: p.extraHomes, total_cents: best?.total_cents ?? null });
+// Work out the easiest way into a Discount Zone from where the customer is now.
+// Only suggests: nothing changes until they press the button.
+export async function unlock({ partner, routes = [], zones = [], center }) {
+  const c = await loadPartner(partner);
+  if (!offered(c.config, 'LDP') || !c.config.sizes.includes(LDP_SIZE)) return { status: 'none' };
+  if (!Array.isArray(routes) || routes.length > MAX_ROUTES || !routes.every((r) => typeof r === 'string' && ROUTE_RE.test(r))) bad('Those routes are not valid.');
+  if (!codesOk(zones, 300)) bad('Those zones are not valid.');
+  if (!Array.isArray(center) || center.length !== 2 || !center.every(Number.isFinite) || Math.abs(center[1]) > 75) bad('That area is not valid.');
+
+  const min = minimumFor('LDP', c.platform, c.config);
+  const picked = routes.length ? await adc.routeProps([...new Set(routes)]) : [];
+  const mine = Map.groupBy(picked.filter((r) => r.ldp), (r) => r.atz);
+  const codes = new Set([...mine.keys(), ...zones]);
+  if (!codes.size) return { status: 'none' };
+
+  const today = todayET();
+  const all = upcomingWeeks(today, WEEKS);
+  const onSale = all.map((week) => ({ week, window: sellingWindow(week, today, c.platform.calendar) })).filter((w) => w.window);
+  const look = async () => {
+    const info = Object.values(await adc.atzInfo([...codes])).filter((z) => z.ldp && z.at && z.routes.length);
+    const list = info.map((z) => {
+      const own = mine.get(z.code) ?? [];
+      const dist = Math.hypot((z.at[0] - center[0]) * Math.cos((center[1] * Math.PI) / 180), z.at[1] - center[1]) * 69;
+      return { code: z.code, homes: z.homes, dist, total: z.routes.length, have: own.length, haveHomes: own.reduce((a, r) => a + r.homes, 0), ids: z.routes.map((r) => r.id) };
+    }).sort((a, b) => !!b.have - !!a.have || a.dist - b.dist).slice(0, 80);
+    const open = await adc.availability(list.map((z) => z.code), all[0], all.at(-1));
+    return { list, plans: planZones(list, onSale.map((w) => ({ week: w.week, type: w.window.type, open: open.get(w.week) ?? new Set() })), min) };
+  };
+
+  let found;
+  try {
+    found = await look();
+    for (const miles of [6, 12]) {
+      if (found.plans.length) break;
+      (await adc.zonesNear(center, miles)).forEach((z) => codes.add(z));
+      found = await look();
+    }
+  } catch (e) {
+    console.error('amp unlock:', e.message);
+    return { status: 'down', min };
+  }
+  const current = found.list.filter((z) => z.have === z.total).reduce((a, z) => a + z.homes, 0);
+
+  const size = c.platform.sizes.find((s) => s.id === LDP_SIZE);
+  for (const plan of found.plans.slice(0, 3)) {
+    const chosen = new Set(plan.codes);
+    const zoneRoutes = found.list.filter((z) => chosen.has(z.code)).flatMap((z) => z.ids);
+    const inZones = new Set(zoneRoutes);
+    const rest = picked.filter((r) => !inZones.has(r.id)).map((r) => r.id);
+    // Keep the customer's other routes as Saturation if that works, otherwise leave them out.
+    for (const key of rest.length ? ['BLEND', 'LDP'] : ['LDP']) {
+      const ids = key === 'BLEND' ? [...zoneRoutes, ...rest] : zoneRoutes;
+      const ctx = await context(partner, ids);
+      const info = weekInfo(ctx, plan.week);
+      const card = makeCard(ctx, key, size, info);
+      if (!card?.eligible) continue;
+      const other = makeCard(ctx, 'SATURATION', size, info);
+      const had = new Set(routes);
+      const added = ids.filter((r) => !had.has(r)).length;
+      const dropped = key === 'BLEND' ? 0 : rest.length;
+      return {
+        status: !added && !dropped ? 'ready' : 'possible', min, current, key, week: plan.week, express: plan.type === 'express',
+        zones: found.list.filter((z) => chosen.has(z.code)).map((z) => ({ code: z.code, homes: z.homes, isNew: z.have < z.total, routes: z.ids })),
+        routes: ids, added, dropped, zoneHomes: plan.homes, homes: card.homes, total_cents: card.total_cents,
+        saves_cents: other?.eligible ? Math.max(0, other.total_cents - card.total_cents) : 0,
+      };
     }
   }
-  return { week, mail_date: info.mail, homes: info.split.selectedHomes, coverage: info.split.coverage, cards, otherWeeks, complete, ldpDown: ctx.ldpDown };
+  return { status: 'short', min, current };
 }
 
 export async function createQuote({ partner, routes, sizeId, week, key }, user) {
@@ -260,9 +324,9 @@ export async function handoff({ quoteId }) {
   if (ldp) {
     const codes = ldp.atzs.map((a) => a.code);
     let open;
-    try { open = await adc.availability(codes, ldp.in_home_week, ldp.in_home_week, { skipCache: true }); } catch { throw new AppError(503, "LDP availability can't be checked right now. Try again in a few minutes."); }
+    try { open = await adc.availability(codes, ldp.in_home_week, ldp.in_home_week, { skipCache: true }); } catch { throw new AppError(503, "Discount Zones can't be checked right now. Try again in a few minutes."); }
     const set = open.get(ldp.in_home_week) ?? new Set();
-    if (!sellingWindow(ldp.in_home_week, todayET(), c.platform.calendar) || codes.some((x) => !set.has(x))) throw new AppError(409, 'That LDP week just sold out for part of your area. Go back and choose another week or option.', { soldOut: true });
+    if (!sellingWindow(ldp.in_home_week, todayET(), c.platform.calendar) || codes.some((x) => !set.has(x))) throw new AppError(409, 'That Discount Zone week just sold out for part of your area. Go back and choose another price.', { soldOut: true });
   }
   const token = `ho_${randomBytes(24).toString('base64url')}`;
   try {
@@ -273,7 +337,7 @@ export async function handoff({ quoteId }) {
       routes: s.portions.flatMap((p) => p.routes.map((zipcrid) => ({ portion: p.id, zipcrid }))),
     });
   } catch (e) {
-    if (e.message === 'held') throw new AppError(409, 'Someone else is checking out with that LDP area and week. Choose another week, or try again in an hour.', { soldOut: true });
+    if (e.message === 'held') throw new AppError(409, 'Someone else is checking out with that Discount Zone and week. Choose another week, or try again in an hour.', { soldOut: true });
     throw e;
   }
   return { redirect: `/amp/checkout?handoff=${token}` };
@@ -313,7 +377,7 @@ export async function mockPay(token, user) {
 
 // ─── admin ──────────────────────────────────────────────────────────────────
 export async function adminState() {
-  const [platform, partners, orders, audit] = await Promise.all([store().platform(), store().partners(), store().orders(), store().auditLog()]);
+  const [platform, partners, orders, audit] = await Promise.all([getPlatform(), store().partners(), store().orders(), store().auditLog()]);
   return {
     platform, partners, audit,
     orders: orders.map((o) => ({
@@ -343,7 +407,7 @@ const count = (v, name) => (isCount(v) ? v : bad(`${name} must be a whole number
 const conflict = () => { throw new AppError(409, 'Someone else saved changes first. Reload the page and try again.'); };
 
 export async function savePartner({ id, version, name, status, config: x }, user) {
-  const [platform, partners] = await Promise.all([store().platform(), store().partners()]);
+  const [platform, partners] = await Promise.all([getPlatform(), store().partners()]);
   const before = partners.find((p) => p.id === id);
   if (!before) throw new AppError(404, 'Partner not found.');
   const known = platform.config.sizes.map((s) => s.id);
@@ -375,7 +439,7 @@ export async function savePartner({ id, version, name, status, config: x }, user
 }
 
 export async function savePlatform({ version, config: x }, user) {
-  const { config: old } = await store().platform();
+  const { config: old } = await getPlatform();
   const ids = old.sizes.map((s) => s.id);
   const key = String(x.google_maps_key ?? '').trim();
   if (key && !/^[\w-]{20,80}$/.test(key)) bad("That doesn't look like a Google Maps key.");
@@ -391,6 +455,7 @@ export async function savePlatform({ version, config: x }, user) {
     list_fee: per(x.list_fee, ['cost', 'floor'], rate, 'List fee'), express: per(x.express, ['cost', 'floor'], rate, 'Express surcharge'),
     hold_minutes: Math.min(1440, Math.max(5, count(x.hold_minutes, 'Hold time'))), quote_days: Math.min(60, Math.max(1, count(x.quote_days, 'Quote length'))),
   };
+  if (config.minimums.LDP < LDP_MIN) bad(`The Discount Zone minimum can't go below ${LDP_MIN.toLocaleString('en-US')} homes.`);
   const saved = (await store().savePlatform(config, version, user)) ?? conflict();
   const redact = ({ google_maps_key, ...c }) => ({ ...c, google_maps_key: google_maps_key ? 'set' : '' });
   await store().audit({ actor: user, action: 'platform.saved', target: 'platform', before: redact(old), after: redact(config) });
@@ -407,7 +472,7 @@ async function orderFor(id) {
 // Look at Valassis availability again before staff book in the current system.
 export async function recheckOrder({ id }) {
   const o = await orderFor(id);
-  const ldp = o.portions.find((p) => p.product === 'LDP') ?? bad('This order has no LDP.');
+  const ldp = o.portions.find((p) => p.product === 'LDP') ?? bad('This order has no Discount Zone mail.');
   const open = await adc.availability(ldp.atzs.map((a) => a.code), ldp.in_home_week, ldp.in_home_week, { skipCache: true });
   const set = open.get(ldp.in_home_week) ?? new Set();
   return { missing: ldp.atzs.map((a) => a.code).filter((c) => !set.has(c)) };

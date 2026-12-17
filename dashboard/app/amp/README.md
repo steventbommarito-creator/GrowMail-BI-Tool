@@ -1,26 +1,90 @@
-# AMP order builder (prototype)
+# AMP order builder: start here
 
-Lives at `tools.growmail.com/amp`. Built from `BUILD_SPEC.md` (2026-12-16). Everything is in this folder except:
+Read this first in a new session. It covers what exists, the rules, how to test, and what's left.
+Last updated 2026-12-17.
 
-- `components/BiChrome.js` and three wrappers in `app/layout.js`, which keep the BI nav, chat and cursor extras off /amp
-- the `leaflet` package
-- `supabase/migrations/20261217120000_amp_order_builder.sql`, which creates the separate `amp` schema
+**What it is:** a working prototype where a print partner's customer picks an area, compares direct mail prices, and
+orders. Live at `tools.growmail.com/amp`, behind the normal @growmail.com login.
+**Original spec:** `~/Downloads/order-builder-spec/BUILD_SPEC.md` and `ldp-proof-deadlines.json`. Where this file differs, this file is newer.
+**Repo:** `~/Documents/GitHub/GrowMail-BI-Tool` (the deployed one). `~/bi-automation` is an old copy; don't build there.
+**Next.js here is version 16** and differs from older ones. Read `dashboard/AGENTS.md` before changing routes or layouts.
 
-## Setup
-1. Run the migration.
-2. In Supabase, add `amp` under Project Settings > Data API > Exposed schemas.
-3. Deploy. The first visit fills in the sample catalog and two demo partners.
-4. Optional: enter a Google Maps browser key in /amp/admin > Platform.
+## Status
+| Change | State |
+|---|---|
+| Prototype, `amp` database schema | Live (`2751a68`) |
+| Census demographics | Live (`fde7525`) |
+| Price calendar, Unlock Discount Zone, 10,000 minimum, rename, UPrinting colors | Pushed 2026-12-17 |
 
-## Where things are
-- `_lib/pricing.js`, `ldp.js`, `rules.js`: pure logic, covered by `_tests/` (`node --test app/amp/_tests/*.mjs`)
-- `_lib/adc.js`: live route, ATZ and LDP week lookups
-- `_lib/census.js`: Census figures per route. Needs `CENSUS_API_KEY` (free) in Vercel
-- `_lib/service.js`: cards, quotes, handoff, admin saves
-- `_lib/store.js`: Supabase, or memory when no Supabase settings exist (local tests only)
-- `_lib/defaults.js`: starting catalog. Every rate is a made-up placeholder
+## Steven's decisions
+- One folder inside the dashboard, isolated from the BI tools. Not its own Vercel project.
+- @growmail.com login for everything. A separate `amp` Supabase schema.
+- All prices are made-up placeholders until real ones are supplied.
+- LDP / shared mail is called **Discount Zone** everywhere customers see it. Code and database still say `LDP`.
+- A Discount Zone order is never below **10,000 homes**. `LDP_MIN` in `_lib/rules.js` enforces it. Settings can raise it, not lower it.
+- The date picker is a full calendar with each product's price on every week.
+- If an area can reach a Discount Zone, offer "Unlock the Discount Zone" with a "Do it for me" button.
+- The Sunrise demo partner uses UPrinting's colors, sampled from their logo. Its name is still "Sunrise Print Co. (demo)".
+
+## Rules for working on this
+- **Steven controls every push, deploy and database change.** Each one needs a fresh yes. Pushing `main` deploys to Vercel.
+- Never put keys in code, docs, chat or logs. Address service keys go in the admin screen only.
+- Use the address service's test mode only. No live address pulls without Steven's approval. Never show test mode to partners.
+- Never turn off certificate checks. Don't commit Valassis documents.
+- The builder must never receive cost, floor or wholesale figures.
+- Never add routes, change dates or switch products without the customer's click. "Do it for me" shows what it will change first, and can be undone.
+- Demographics choose areas, not people. The copy must say so.
+
+## How the flow works
+1. **Area:** search ZIPs or an address, pick routes on the map or list. Census facts and best-match shading. The unlock card shows a meter toward 10,000.
+2. **Size and date:** calendar with price bars. Clicking a bar picks the week and product together. Changing size reprices every week.
+   A product that can't use the chosen size is priced at the first size it can use, and labeled with it.
+3. **Review**, then mock checkout. No card is charged.
+
+**Do it for me** (`unlock` in `service.js`, `planZones` in `ldp.js`): starts with zones already in view, then looks 6 and 12 miles out.
+Keeps finished zones, then finishes started ones, then adds the nearest, until one week has 10,000 open homes.
+Between weeks it keeps the most of the customer's picks, then avoids express, then goes soonest. Other routes stay as
+Saturation when that's allowed; otherwise the card says how many are left out.
+
+**Blended orders** ("Discount Zone + Saturation") show on every week where complete, open zones cover part of the area and
+Saturation can mail the rest. The zone part must reach 10,000 homes by itself; Saturation homes never count toward it, and
+the Saturation part has its own minimum.
+
+Discount Zones are sold by whole zone (ATZ), only at 8.375 × 5.5, and use the zone's own home count. That count can differ
+slightly from the sum of its routes.
+
+## Files
+- `_lib/rules.js`, `pricing.js`, `ldp.js`: pure logic, tested. `calendar.js`: proof deadlines through 2027-12-26
+- `_lib/service.js`: everything the API does. `api/[...path]/route.js`: the list of endpoints
+- `_lib/adc.js`: live routes, zones and week availability. `census.js`: Census figures, needs `CENSUS_API_KEY` (already in Vercel)
+- `_lib/store.js`: Supabase, or memory when no Supabase settings exist (local only)
+- `_lib/defaults.js`: starting catalog and two demo partners, `growmail` and `sunrise`
+- `_components/`: `Builder` (main flow), `Calendar`, `Unlock`, `MapView` (OpenStreetMap or Google), `Admin`, `Checkout`
+- `amp.css`: every rule is scoped under `.amp`. Avoid Tailwind class names for custom classes; they clash
+- Outside this folder: `components/BiChrome.js`, its wrappers in `app/layout.js`, the `leaflet` package, and
+  `supabase/migrations/20261217120000_amp_order_builder.sql`
+
+**`defaults.js` only fills an empty database.** Once anyone has opened /amp, changing it does nothing live. Edit live colors,
+prices and minimums in `/amp/admin`. The 10,000 minimum is the exception, because code enforces it.
+
+Sunrise colors for admin: Buttons `#155C8F`, Accent `#156324`, Route `#8FB3CC`, Selected route `#2E8B40`,
+Discount Zone outline `#155C8F`, Discount Zone price `#156324`, corner radius 4.
+
+## Testing
+- Logic: from `dashboard/`, run `node --test app/amp/_tests/*.mjs`
+- Screens: the dashboard needs a login, so copy `app/amp` into a small throwaway Next app with no Supabase settings. It then
+  uses memory, with no login and no live data written. Map, route and zone lookups are still live.
+- Useful areas: 34689 (two zones reach 10,729 homes), 48095 (too small alone, needs neighbors), 30309 (mixed order), 60614 (no zones)
+- Spec's worked example must stay $3,803.70
+
+## Not checked yet
+- Signed-in use on the live site: builder, admin saves, database writes, Census with the live key
+- Google Maps. Enter a browser key in `/amp/admin` > Platform > Google Maps, then Publish changes
 
 ## Not built yet
-Embed script, partner API and webhooks, partner logins, customer payment, partner balance, address list pulls,
-drawn map areas, artwork, saved drafts, rollback, the saved copy of map data. Counts come from ADC, not the address service.
-All @growmail.com users can open admin. Don't make /amp public without adding roles, server-side database access and rate limits.
+Embed script, partner API and webhooks, partner logins, real payment, partner balance, address list pulls, drawn map areas,
+artwork, saved drafts, rollback, a saved copy of map data. Home counts come from ADC, not the address service.
+Every @growmail.com user can open admin. Don't make /amp public without roles, server-side database access and rate limits.
+
+## Starting a new session
+> Read `~/Documents/GitHub/GrowMail-BI-Tool/dashboard/app/amp/README.md`, check `git status` and `git log`, then help me with: …

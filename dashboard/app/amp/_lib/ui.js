@@ -13,7 +13,7 @@ export const mapTheme = (t, dark) => (dark ? { ...t, shade: '#F4B860', atz: ligh
 
 export const themeVars = (t) => ({
   '--primary': t.primary, '--on-primary': textOn(t.primary), '--accent': t.accent, '--on-accent': textOn(t.accent),
-  '--route': t.route, '--selected': t.selected, '--atz': t.atz, '--ldp': t.ldp, '--radius': `${t.radius}px`,
+  '--route': t.route, '--selected': t.selected, '--atz': t.atz, '--ldp': t.ldp, '--on-ldp': textOn(t.ldp), '--radius': `${t.radius}px`,
 });
 
 export const money = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
