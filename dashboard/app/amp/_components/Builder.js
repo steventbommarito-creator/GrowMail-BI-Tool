@@ -96,7 +96,6 @@ export default function Builder({ partner }) {
   const call = useRef(0);
 
   useEffect(() => {
-    setDark(window.matchMedia('(prefers-color-scheme: dark)').matches);
     api(`builder/config?partner=${encodeURIComponent(partner)}`).then(setCfg, (e) => setFatal(e.message));
   }, [partner]);
   useEffect(() => { panel.current?.scrollTo(0, 0); panel.current?.querySelector('h1')?.focus({ preventScroll: true }); }, [step]);

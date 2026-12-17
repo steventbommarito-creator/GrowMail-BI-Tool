@@ -14,7 +14,7 @@ export default function PlaceSearch({ mapKey, query, setQuery, miles, setMiles, 
   const [at, setAt] = useState(-1);
   const place = useRef(null); // the suggestion now in the box
   const token = useRef(null);
-  const off = useRef(false);
+  const fails = useRef(0); // stop asking after three failures in a row
   const seq = useRef(0);
   const timer = useRef(0);
   useEffect(() => () => { clearTimeout(timer.current); seq.current += 1; }, []);
@@ -26,16 +26,17 @@ export default function PlaceSearch({ mapKey, query, setQuery, miles, setMiles, 
     clearTimeout(timer.current);
     const mine = ++seq.current;
     // Finished ZIPs and ZIP lists need no help.
-    if (!mapKey || off.current || text.trim().length < 3 || /^[\s,]*\d{5}([\s,]+\d{0,5})*$/.test(text)) { setItems([]); return; }
+    if (!mapKey || fails.current > 2 || text.trim().length < 3 || /^[\s,]*\d{5}([\s,]+\d{0,5})*$/.test(text)) { setItems([]); return; }
     timer.current = setTimeout(async () => {
       try {
         const { AutocompleteSuggestion, AutocompleteSessionToken } = await (await loadGoogle(mapKey)).importLibrary('places');
         token.current ??= new AutocompleteSessionToken();
         const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({ input: text, sessionToken: token.current, includedRegionCodes: ['us'] });
+        fails.current = 0;
         if (mine === seq.current) setItems(suggestions.map((s) => s.placePrediction).filter(Boolean).slice(0, 5));
       } catch (e) {
         console.warn('Address suggestions are off:', e?.message);
-        off.current = true; // plain search still works
+        fails.current += 1; // plain search still works
         if (mine === seq.current) setItems([]);
       }
     }, 200);
