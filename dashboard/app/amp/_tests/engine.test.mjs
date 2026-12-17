@@ -7,6 +7,7 @@ import { sellingWindow, splitSelection, todayET, mailDateFor, addBusinessDays } 
 import { LDP_CALENDAR } from '../_lib/calendar.js';
 import { DEFAULT_PLATFORM, DEFAULT_PARTNERS } from '../_lib/defaults.js';
 import { parseAvailability } from '../_lib/adc.js';
+import { estimateRoute, parseRow } from '../_lib/census.js';
 
 const S = '8.375x5.5';
 const flat = (d) => ({ breaks: [1], rates: { [S]: [Math.round(d * 1e6)] } });
@@ -119,4 +120,16 @@ test('availability: the "nothing offered" 500 is empty, other errors are failure
   assert.throws(() => parseAvailability(500, '{"error":"upstream error: timeout"}'));
   assert.throws(() => parseAvailability(502, 'bad gateway'));
   assert.equal(parseAvailability(200, '[{"code":"A","weekOf":"2027-01-24","available":true}]').length, 1);
+});
+test('census: routes blend the block groups they overlap, by households', () => {
+  const box = (x0, x1) => ({ type: 'Polygon', coordinates: [[[x0, 0], [x1, 0], [x1, 1], [x0, 1], [x0, 0]]] });
+  const g = (x0, x1, data) => ({ geometry: box(x0, x1), box: [x0, 0, x1, 1], area: x1 - x0, data });
+  const groups = [g(0, 1, { households: 300, income: 40000, owner: 50 }), g(1, 2, { households: 100, income: 80000, owner: null })];
+  const r = estimateRoute(box(0, 2), groups);
+  assert.equal(Math.round(r.income), 50000);
+  assert.equal(r.owner, 50); // a missing figure is left out, not counted as zero
+  assert.equal(estimateRoute(box(1, 2), groups).income, 80000);
+  assert.equal(estimateRoute(box(5, 6), groups), null);
+  const p = parseRow(['-666666666', '40', null, '200', '150', '200', '50', '100', '10', '10', '5', '5']);
+  assert.deepEqual([p.income, p.age, p.value, p.owner, p.kids, p.college], [null, 40, null, 75, 25, 30]);
 });

@@ -11,6 +11,7 @@ const GET_ROUTES = {
 };
 const POST_ROUTES = {
   'builder/search': (b) => s.searchArea(b),
+  'builder/demographics': (b) => s.demographics(b),
   'builder/weeks': (b) => s.weeksFor(b),
   'builder/options': (b) => s.optionsFor(b),
   'builder/quote': (b, u) => s.createQuote(b, u),

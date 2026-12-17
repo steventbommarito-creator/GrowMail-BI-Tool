@@ -15,6 +15,7 @@ Lives at `tools.growmail.com/amp`. Built from `BUILD_SPEC.md` (2026-12-16). Ever
 ## Where things are
 - `_lib/pricing.js`, `ldp.js`, `rules.js`: pure logic, covered by `_tests/` (`node --test app/amp/_tests/*.mjs`)
 - `_lib/adc.js`: live route, ATZ and LDP week lookups
+- `_lib/census.js`: Census figures per route. Needs `CENSUS_API_KEY` (free) in Vercel
 - `_lib/service.js`: cards, quotes, handoff, admin saves
 - `_lib/store.js`: Supabase, or memory when no Supabase settings exist (local tests only)
 - `_lib/defaults.js`: starting catalog. Every rate is a made-up placeholder

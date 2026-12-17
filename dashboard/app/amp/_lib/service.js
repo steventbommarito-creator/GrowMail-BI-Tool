@@ -2,6 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import * as adc from './adc.js';
 import { store } from './store.js';
+import { censusFor, CENSUS_LABEL } from './census.js';
 import { priceOrder, floorViolations } from './pricing.js';
 import { ROUTE_RE, ZIP_RE, LDP_SIZE, PRODUCTS, sizeSupports, minimumFor, lockProducts } from './rules.js';
 import { addBusinessDays, addDays, mailDateFor, sellingWindow, splitSelection, todayET, upcomingWeeks } from './ldp.js';
@@ -56,6 +57,17 @@ export async function searchArea(body) {
   const codes = [...new Set(routes.filter((r) => r.ldp).map((r) => r.atz))];
   const atzs = codes.length && codes.length <= 300 ? await adc.atzShapes(codes).catch(() => []) : [];
   return { routes, atzs, center };
+}
+
+export async function demographics({ routes }) {
+  if (!Array.isArray(routes) || !routes.length || routes.length > 500 || !routes.every((r) => typeof r === 'string' && ROUTE_RE.test(r))) bad('Those routes are not valid.');
+  const found = await adc.routesByIds([...new Set(routes)]);
+  try {
+    return { source: CENSUS_LABEL, routes: await censusFor(found) };
+  } catch (e) {
+    console.error('amp census:', e.message);
+    throw new AppError(503, "Census demographics aren't available right now.");
+  }
 }
 
 // Load what one selection needs: route facts, ATZ membership, LDP weeks.

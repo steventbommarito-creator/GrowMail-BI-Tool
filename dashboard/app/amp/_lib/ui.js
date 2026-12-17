@@ -9,7 +9,7 @@ export const textOn = (hex) => (contrast(hex, '#FFFFFF') >= 4.5 ? '#FFFFFF' : '#
 
 // Mix toward white so dark brand colors stay visible on the dark map.
 const lighten = (hex, k) => `#${[1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16); return Math.round(v + (255 - v) * k).toString(16).padStart(2, '0'); }).join('')}`;
-export const mapTheme = (t, dark) => (dark ? { ...t, atz: lighten(t.atz, 0.6), route: lighten(t.route, 0.25) } : t);
+export const mapTheme = (t, dark) => (dark ? { ...t, shade: '#F4B860', atz: lighten(t.atz, 0.6), route: lighten(t.route, 0.25) } : { ...t, shade: '#7A3E9D' });
 
 export const themeVars = (t) => ({
   '--primary': t.primary, '--on-primary': textOn(t.primary), '--accent': t.accent, '--on-accent': textOn(t.accent),

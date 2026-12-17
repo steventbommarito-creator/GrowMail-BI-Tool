@@ -51,7 +51,6 @@ function toRoute(f) {
   const route = {
     id: p.zipcrid, zip: p.zip, city: p.city, state: p.state, atz: p.geocode || null,
     ldp: !!(p.geocode && p.is_vdp && p.is_available), homes: n(p.residential),
-    income: n(p.inc_avg), age: n(p.age_avg), owner: n(p.owner), renter: n(p.renter), kids: n(p.kids),
   };
   put(routeCache, route.id, route);
   return { ...route, geometry: f.geometry };
@@ -68,6 +67,11 @@ export async function routesByWkt(wkt) {
 }
 export async function routesByAtz(codes) {
   const parts = await Promise.all(chunk(codes, 40).map((c) => geo('/routes', { atzs: c.join(',') })));
+  return withShape(unique(parts.flat().map(toRoute)));
+}
+
+export async function routesByIds(ids) {
+  const parts = await Promise.all(chunk(ids, 400).map((c) => geo('/routes', { crs: c.join(',') })));
   return withShape(unique(parts.flat().map(toRoute)));
 }
 

@@ -5,9 +5,12 @@ import 'leaflet/dist/leaflet.css';
 
 // One small interface, two maps: Google when a key is set, otherwise
 // OpenStreetMap. Each returns { draw, restyle, fit, destroy }.
-const style = (t, on, hover) => ({
-  color: on ? t.selected : t.route, weight: on || hover ? 2.5 : 1, opacity: on ? 1 : 0.75,
-  fillColor: on ? t.selected : t.route, fillOpacity: (on ? 0.45 : 0.1) + (hover ? 0.15 : 0),
+// shade is 0 to 1 when the map is colored by a demographic, null when the figure
+// is missing, and undefined when shading is off. Selected routes keep their outline.
+const style = (t, on, hover, shade) => ({
+  color: on ? t.selected : t.route, weight: on ? 3 : hover ? 2.5 : 1, opacity: on ? 1 : 0.75,
+  fillColor: shade !== undefined ? t.shade : on ? t.selected : t.route,
+  fillOpacity: Math.min(0.95, (shade !== undefined ? (shade === null ? 0 : 0.08 + shade * 0.72) : on ? 0.45 : 0.1) + (hover ? 0.15 : 0)),
 });
 const tip = (r) => `${r.id} · ${r.homes.toLocaleString('en-US')} homes`;
 const feature = (g, properties) => ({ type: 'Feature', geometry: g, properties });
@@ -17,7 +20,8 @@ async function leafletMap(el, cb) {
   const map = L.map(el, { preferCanvas: true, zoomControl: false }).setView([39.5, -96], 4);
   L.control.zoom({ position: 'topright' }).addTo(map);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
-  let routes = null, areas = null, theme, selected = new Set();
+  let routes = null, areas = null, theme, selected = new Set(), shades = null;
+  const look = (id, hover) => style(theme, selected.has(id), hover, shades ? shades.get(id) ?? null : undefined);
   const layers = new Map();
   const size = new ResizeObserver(() => map.invalidateSize());
   size.observe(el);
@@ -27,20 +31,20 @@ async function leafletMap(el, cb) {
       routes?.remove(); areas?.remove(); layers.clear();
       areas = L.geoJSON(atzs.map((a) => feature(a.geometry, {})), { interactive: false, style: { color: t.atz, weight: 3, dashArray: '7 5', fill: false } }).addTo(map);
       routes = L.geoJSON(list.map((r) => feature(r.geometry, { r })), {
-        style: (f) => style(t, sel.has(f.properties.r.id)),
+        style: (f) => look(f.properties.r.id),
         onEachFeature(f, layer) {
           const { r } = f.properties;
           layers.set(r.id, layer);
           layer.on({
             click: () => cb.current(r.id),
-            mouseover: () => layer.setStyle(style(theme, selected.has(r.id), true)),
-            mouseout: () => layer.setStyle(style(theme, selected.has(r.id))),
+            mouseover: () => layer.setStyle(look(r.id, true)),
+            mouseout: () => layer.setStyle(look(r.id)),
           });
           layer.bindTooltip(tip(r), { sticky: true });
         },
       }).addTo(map);
     },
-    restyle(sel) { selected = sel; for (const [id, l] of layers) l.setStyle(style(theme, sel.has(id))); },
+    restyle(sel, sh) { selected = sel; shades = sh; for (const [id, l] of layers) l.setStyle(look(id)); },
     fit() { const b = routes?.getBounds(); if (b?.isValid()) map.fitBounds(b, { padding: [24, 24] }); },
     destroy() { size.disconnect(); routes?.remove(); areas?.remove(); map.remove(); },
   };
@@ -66,8 +70,8 @@ async function googleMap(el, cb, key, dark) {
   const info = new g.InfoWindow({ disableAutoPan: true, headerDisabled: true });
   const routes = new g.Data({ map });
   const areas = new g.Data({ map });
-  let theme, selected = new Set(), hover = null;
-  const gs = (id) => { const s = style(theme, selected.has(id), hover === id); return { strokeColor: s.color, strokeWeight: s.weight, strokeOpacity: s.opacity, fillColor: s.fillColor, fillOpacity: s.fillOpacity }; };
+  let theme, selected = new Set(), hover = null, shades = null;
+  const gs = (id) => { const s = style(theme, selected.has(id), hover === id, shades ? shades.get(id) ?? null : undefined); return { strokeColor: s.color, strokeWeight: s.weight, strokeOpacity: s.opacity, fillColor: s.fillColor, fillOpacity: s.fillOpacity }; };
   const paint = () => routes.setStyle((f) => gs(f.getProperty('id')));
   routes.addListener('click', (e) => cb.current(e.feature.getProperty('id')));
   routes.addListener('mouseover', (e) => {
@@ -87,7 +91,7 @@ async function googleMap(el, cb, key, dark) {
       areas.setStyle({ clickable: false, fillOpacity: 0, strokeColor: t.atz, strokeWeight: 3 });
       paint();
     },
-    restyle(sel) { selected = sel; paint(); },
+    restyle(sel, sh) { selected = sel; shades = sh; paint(); },
     fit() {
       const b = new g.LatLngBounds();
       routes.forEach((f) => f.getGeometry().forEachLatLng((p) => b.extend(p)));
@@ -97,7 +101,7 @@ async function googleMap(el, cb, key, dark) {
   };
 }
 
-export default function MapView({ routes, atzs, selected, onToggle, mapKey, theme, dark, fitKey, onFail, hidden }) {
+export default function MapView({ routes, atzs, selected, onToggle, mapKey, theme, dark, fitKey, onFail, hidden, shades }) {
   const el = useRef(null);
   const toggle = useRef(onToggle);
   const latest = useRef(selected);
@@ -122,7 +126,7 @@ export default function MapView({ routes, atzs, selected, onToggle, mapKey, them
   }, [mapKey, noGoogle, mapKey && dark]);
 
   useEffect(() => { map?.draw(routes, atzs, theme, latest.current); }, [map, routes, atzs, theme]);
-  useEffect(() => { map?.restyle(selected); }, [map, selected]);
+  useEffect(() => { map?.restyle(selected, shades); }, [map, selected, shades, routes, theme]);
   useEffect(() => { if (map && fitKey) map.fit(); }, [map, fitKey]);
 
   return <div ref={el} className="map" style={{ visibility: hidden ? 'hidden' : undefined }} aria-hidden="true" />;
