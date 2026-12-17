@@ -3,6 +3,7 @@ import "./globals.css";
 import Nav from "../components/Nav";
 import ChatWidget from "../components/ChatWidget";
 import SecretCursor from "../components/SecretCursor";
+import BiChrome from "../components/BiChrome";
 import { ThemeProvider } from "../context/ThemeContext";
 
 const geistSans = Geist({
@@ -20,12 +21,12 @@ export default function RootLayout({ children }) {
     <html lang="en" className={`${geistSans.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col" style={{ background: 'var(--bg)' }}>
         <ThemeProvider>
-          <Nav />
+          <BiChrome><Nav /></BiChrome>
           <main className="flex-1 p-4 md:p-6">{children}</main>
           {/* Floating AI chat widget — self-gates rendering by user email. */}
-          <ChatWidget />
+          <BiChrome><ChatWidget /></BiChrome>
           {/* Secret cursor easter egg — Cmd+Ctrl+R (mac) / Ctrl+Alt+R (win). */}
-          <SecretCursor />
+          <BiChrome><SecretCursor /></BiChrome>
         </ThemeProvider>
       </body>
     </html>
