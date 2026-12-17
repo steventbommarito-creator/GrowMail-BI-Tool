@@ -16,7 +16,20 @@ orders. Live at `tools.growmail.com/amp`, behind the normal @growmail.com login.
 | Census demographics | Live (`fde7525`) |
 | Price calendar, Unlock Discount Zone, 10,000 minimum, rename, UPrinting colors | Pushed 2026-12-17 |
 
+| Opening dialog, address suggestions, light mode by default | Live (`f036d33`) |
+| Reseller embed, API keys, checkout handoff, campaign names, sample pricing notices removed | Steps 1 and 3 below done 2026-12-17. The public embed stays off until step 2 |
+
+## Going live with the embed, in this order
+1. Run `supabase/migrations/20261218090000_amp_reseller_embed.sql`. It only adds things, so the old code keeps working.
+2. In Vercel, add `AMP_SUPABASE_SECRET_KEY` (a Supabase secret key) and `AMP_ADMIN_EMAILS` (comma separated). Never commit either.
+   The secret key can reach the whole Supabase project, so keep it to server code.
+3. Push. Without the settings, staff can still use /amp, but the public embed answers "not available yet".
+4. In admin: create a key, set the checkout address and approve the website. Try it at `/amp/demo`.
+5. Once that works, run `20261218100000_amp_server_only.sql` so browser sessions can't touch the tables directly. **Never run it before step 2.**
+
 ## Steven's decisions
+- The public builder stays inside this dashboard project (asked and confirmed 2026-12-17).
+- No "sample pricing" wording anywhere. The rates are still made up until real ones are entered.
 - One folder inside the dashboard, isolated from the BI tools. Not its own Vercel project.
 - @growmail.com login for everything. A separate `amp` Supabase schema.
 - All prices are made-up placeholders until real ones are supplied.
@@ -54,6 +67,15 @@ the Saturation part has its own minimum.
 Discount Zones are sold by whole zone (ATZ), only at 8.375 × 5.5, and use the zone's own home count. That count can differ
 slightly from the sum of its routes.
 
+## Reseller embed and checkout
+- `embed.js` puts `/amp/e/{embed key}` in a frame. `proxy.js` calls `_lib/gate.js`, the only list of addresses open without a login.
+  `gate.js` also tells browsers which sites may show the builder.
+- `api/public` serves the embed. The embed key decides the reseller; a partner named in the request is ignored. Rate limited per visitor.
+- `api/v1` is for reseller servers with a private `sk_live_` key. Only a hash is stored. `PARTNER_GUIDE.md` is what to send their developer.
+- Checkout goes only to the address saved in admin. With none saved, it uses the mock checkout, which is staff only.
+- Payments that don't match, or arrive after the zone was taken, become "Needs attention" and aren't released to production.
+- Only people in `AMP_ADMIN_EMAILS` can manage keys, websites and checkout addresses. Once the list exists, nobody else can open admin.
+
 ## Files
 - `_lib/rules.js`, `pricing.js`, `ldp.js`: pure logic, tested. `calendar.js`: proof deadlines through 2027-12-26
 - `_lib/service.js`: everything the API does. `api/[...path]/route.js`: the list of endpoints
@@ -84,9 +106,10 @@ Discount Zone outline `#155C8F`, Discount Zone price `#156324`, corner radius 4.
 - Google Maps. Enter a browser key in `/amp/admin` > Platform > Google Maps, then Publish changes
 
 ## Not built yet
-Embed script, partner API and webhooks, partner logins, real payment, partner balance, address list pulls, drawn map areas,
+Adding a new reseller in admin, status updates (webhooks), refunds and cancellations through the API, a button to resolve
+"Needs attention" orders, bot protection beyond rate limits, partner logins, real payment, partner balance, address list pulls, drawn map areas,
 artwork, saved drafts, rollback, a saved copy of map data. Home counts come from ADC, not the address service.
-Every @growmail.com user can open admin. Don't make /amp public without roles, server-side database access and rate limits.
+Until `AMP_ADMIN_EMAILS` is set, every @growmail.com user can open admin.
 
 ## Starting a new session
 > Read `~/Documents/GitHub/GrowMail-BI-Tool/dashboard/app/amp/README.md`, check `git status` and `git log`, then help me with: …

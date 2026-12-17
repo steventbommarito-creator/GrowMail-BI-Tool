@@ -10,6 +10,11 @@ const STATUS = {
   handed_off: 'At checkout', customer_paid: 'Paid', in_fulfillment: 'In production', completed: 'Completed', expired: 'Expired', cancelled: 'Cancelled', action_required: 'Needs attention',
   pending: 'Waiting', held: 'Ready to book', booked: 'Booked',
 };
+const PROBLEMS = {
+  zone_taken: 'Paid, but the Discount Zone space was taken first. Offer the customer another week.',
+  amount_mismatch: 'The amount the partner reported doesn’t match this order. Check with them before producing it.',
+  quote_expired: 'Paid after the price expired. Confirm the price before producing it.',
+};
 const COLORS = { primary: 'Buttons', route: 'Route', selected: 'Selected route', atz: 'Discount Zone outline', ldp: 'Discount Zone price' };
 const clone = (v) => structuredClone(v);
 
@@ -111,8 +116,40 @@ function PartnerForm({ partner, platform, reload }) {
       <div className="preview" style={themeVars(c.theme)}><div className="brand"><span className="mark">{draft.name[0]}</span><b>{draft.name}</b></div>
         <div className="swatch"><i style={{ background: c.theme.selected }} /><i style={{ background: c.theme.route, opacity: 0.5 }} /><i style={{ border: `3px dashed ${c.theme.atz}` }} /></div><em className="tag ldp">Lowest-cost option</em>
         <span className="btn wide">{c.button}</span><small>Button text contrast {contrast(c.theme.primary, on).toFixed(1)}:1. Text switches between white and black to stay readable.</small></div></div></div>
+
+    <EmbedCard partner={partner} c={c} cfg={cfg} />
     {bar}
   </>;
+}
+
+function EmbedCard({ partner, c, cfg }) {
+  const lines = c.embed.domains.join('\n');
+  const snippet = `<div id="mail-builder"></div>\n<script async src="${window.location.origin}/amp/embed.js"\n  data-partner="${partner.embed_key}" data-target="#mail-builder"></script>`;
+  const [copied, setCopied] = useState(false);
+  return <div className="card"><div className="row between"><h2>Website embed and checkout</h2><a className="link" href={`/amp/demo?partner=${partner.id}`} target="_blank" rel="noreferrer">See it on a sample site</a></div>
+    {!partner.embed_key ? <p className="muted">Run the newest amp database change to turn this on.</p> : <>
+      <div className="grid2"><label>Checkout address<input value={c.embed.checkout_url} placeholder="https://partner.com/checkout" spellCheck="false" onChange={(e) => cfg((x) => { x.embed.checkout_url = e.target.value; })} /><small>Customers go here after Review. Blank uses the mock checkout.</small></label>
+        <label>Approved websites, one per line<textarea rows={3} value={lines} placeholder="https://www.partner.com" spellCheck="false" onChange={(e) => cfg((x) => { x.embed.domains = e.target.value ? e.target.value.split('\n') : []; })} /><small>Browsers won’t show the builder anywhere else.</small></label></div>
+      <p><b>Code for their website</b></p><pre>{snippet}</pre>
+      <button type="button" className="ghost" onClick={() => navigator.clipboard.writeText(snippet).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy code'}</button></>}
+  </div>;
+}
+
+function ApiKeys({ partner, keys, reload }) {
+  const [label, setLabel] = useState('');
+  const [fresh, setFresh] = useState(null);
+  const [msg, setMsg] = useState('');
+  const when = (d) => (d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Never');
+  const act = async (fn) => { setMsg(''); try { await fn(); await reload(); } catch (e) { setMsg(e.message); } };
+  return <div className="card"><h2>Private API keys</h2>
+    <p className="muted">The partner’s server uses a key to read orders and report payments. It must never go in a web page or an email.</p>
+    {!keys ? <p>Only admins can see and create keys. Add admins with the AMP_ADMIN_EMAILS setting in Vercel.</p> : <>
+      {fresh && <div className="notice"><b>Copy this key now. It won’t be shown again.</b><pre>{fresh}</pre><div className="row"><button type="button" className="btn" onClick={() => navigator.clipboard.writeText(fresh).then(() => setMsg('Key copied.'))}>Copy key</button><button type="button" className="ghost" onClick={() => { setFresh(null); setMsg(''); }}>I’ve saved it</button></div></div>}
+      {keys.length > 0 && <div className="scroll"><table className="lines wide"><thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th /></tr></thead><tbody>{keys.map((k) => <tr key={k.id}><td>{k.label}</td><td><code>{k.prefix}</code></td><td>{when(k.created_at)}</td><td>{when(k.last_used_at)}</td>
+        <td>{k.revoked_at ? 'Revoked' : <button type="button" className="link" onClick={() => window.confirm(`Revoke “${k.label}”? ${partner.name}’s checkout stops working right away if it uses this key.`) && act(() => api('admin/key-revoke', { id: k.id }))}>Revoke</button>}</td></tr>)}</tbody></table></div>}
+      <form className="row" onSubmit={(e) => { e.preventDefault(); act(async () => { const r = await api('admin/key-create', { partner: partner.id, label }); setFresh(r.key); setLabel(''); }); }}>
+        <input aria-label="Key name" placeholder="Key name, such as Website" maxLength={60} value={label} onChange={(e) => setLabel(e.target.value)} /><button className="btn" disabled={!label.trim()}>Create API key</button></form></>}
+    <p role="status" className="muted">{msg}</p></div>;
 }
 
 function PlatformForm({ platform, reload }) {
@@ -129,7 +166,6 @@ function PlatformForm({ platform, reload }) {
       <label>Quote lasts, days<Whole label="Quote days" value={c.quote_days} onChange={(v) => cfg((x) => { x.quote_days = v; })} /></label>
       <label>Discount Zone hold at checkout, minutes<Whole label="Hold minutes" value={c.hold_minutes} onChange={(v) => cfg((x) => { x.hold_minutes = v; })} /></label></div>
       <fieldset className="chips"><legend>Sizes in the catalog</legend>{c.sizes.map((s, i) => <label key={s.id} className="check"><input type="checkbox" checked={s.active} onChange={(e) => cfg((x) => { x.sizes[i].active = e.target.checked; })} /> {s.label}</label>)}</fieldset>
-      <label className="check"><input type="checkbox" checked={c.sample_pricing} onChange={(e) => cfg((x) => { x.sample_pricing = e.target.checked; })} /> Show the “Sample pricing” notice in builders</label>
       <p className="muted">Discount Zone proof deadlines are loaded through the week of {day(c.calendar.at(-1)[0])}, {c.calendar.at(-1)[0].slice(0, 4)}.</p></div>
     <div className="card"><h2>Floor prices</h2><p className="muted">What partners owe the platform, per piece. Discount Zone includes postage.</p>
       {PRODUCTS.map((p) => <PriceTable key={p} title={`${PRODUCT_NAMES[p]} floor`} product={p} sizes={c.sizes} table={c.floor[p]} onChange={(t) => cfg((x) => { x.floor[p] = t; })} />)}</div>
@@ -168,8 +204,9 @@ function Order({ o, name, reload }) {
   const [msg, setMsg] = useState('');
   const toBook = o.status === 'customer_paid' && o.portions.some((p) => p.product === 'LDP' && p.status === 'held');
   const act = async (fn) => { setMsg('Working…'); try { setMsg(await fn() ?? ''); } catch (e) { setMsg(e.message); } };
-  return <article className="card"><div className="row between"><h2>{o.id.slice(0, 8).toUpperCase()} <small>{name}, {new Date(o.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</small></h2><em className={`tag ${o.status === 'action_required' ? 'warn' : 'ok'}`}>{STATUS[o.status]}</em></div>
-    <p>Customer total <b>{money(o.total_cents)}</b>. Partner owes the platform <b>{money(o.wholesale_cents)}</b>.</p>
+  return <article className="card"><div className="row between"><h2>{o.order_number} <small>{o.campaign_name ? `${o.campaign_name}, ` : ''}{name}, {new Date(o.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</small></h2><em className={`tag ${o.status === 'action_required' ? 'warn' : 'ok'}`}>{STATUS[o.status]}</em></div>
+    <p>Customer total <b>{money(o.total_cents)}</b>. Partner owes the platform <b>{money(o.wholesale_cents)}</b>.{o.payment ? ` Their order number: ${o.payment.partner_order_id}.` : ''}</p>
+    {o.payment?.problem && <div className="notice warn">{PROBLEMS[o.payment.problem]}</div>}
     <ul className="parts">{o.portions.map((p) => <li key={p.id}><b>{PRODUCT_NAMES[p.product]}</b> {num(p.qty)} homes, {p.sizeId}, {p.in_home_week ? `${p.atzs.join(', ')}, week of ${day(p.in_home_week)}, proof by ${day(p.proof_deadline)}` : `mails ${day(p.mail_date)}`}, made by the {p.fulfilled_by}. {STATUS[p.status]}{p.confirmation ? ` (${p.confirmation})` : ''}</li>)}</ul>
     {toBook && <div className="book"><p className="muted">Book this Discount Zone (LDP) mail in the current system, then record the confirmation number here. This page doesn’t book it for you.</p>
       <div className="row"><button type="button" className="ghost" onClick={() => act(async () => { const r = await api('admin/recheck', { id: o.id }); return r.missing.length ? `No longer open: ${r.missing.join(', ')}.` : 'Still open for every area.'; })}>Check availability</button>
@@ -192,7 +229,8 @@ export default function Admin() {
       <div className="seg" role="group" aria-label="Section">{TABS.map((t) => <button type="button" key={t} aria-pressed={t === tab} onClick={() => { setTab(t); if (t === 'Orders' || t === 'Activity') reload(); }}>{t}</button>)}</div><a className="link" href="/amp">Home</a></header>
     <div className="wide-col">
       {tab === 'Partners' && <><div className="seg" role="group" aria-label="Partner">{s.partners.map((p) => <button type="button" key={p.id} aria-pressed={p.id === partner.id} onClick={() => setPid(p.id)}>{p.name}</button>)}</div>
-        <PartnerForm key={partner.id} partner={partner} platform={s.platform.config} reload={reload} /></>}
+        <PartnerForm key={partner.id} partner={partner} platform={s.platform.config} reload={reload} />
+        <ApiKeys key={`keys-${partner.id}`} partner={partner} keys={s.keys?.filter((k) => k.partner_id === partner.id)} reload={reload} /></>}
       {tab === 'Platform' && <PlatformForm platform={s.platform} reload={reload} />}
       {tab === 'Test quote' && <TestQuote partners={s.partners} platform={s.platform.config} />}
       {tab === 'Orders' && (s.orders.length ? s.orders.map((o) => <Order key={o.id} o={o} name={name(o.partner_id)} reload={reload} />) : <p className="muted">No orders yet. Place one from a builder and it shows up here.</p>)}

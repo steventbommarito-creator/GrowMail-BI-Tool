@@ -1,7 +1,12 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse } from 'next/server';
+import { ampPublic } from './app/amp/_lib/gate.js';
 
 export async function proxy(request) {
+  // The embedded order builder and its reseller API have their own checks.
+  const open = await ampPublic(request);
+  if (open) return open;
+
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(

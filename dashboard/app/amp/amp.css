@@ -256,3 +256,15 @@
   .amp .branding { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .amp .confetti { display: none; } .amp *, .amp *::before { animation-duration: .01ms !important; transition: none !important; } }
+
+/* Embed admin and the sample reseller site */
+.amp .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 12px 0; }
+.amp textarea { font: inherit; color: inherit; width: 100%; background: var(--card); border: 1px solid color-mix(in srgb, var(--line) 60%, var(--muted)); border-radius: min(var(--radius), 12px); padding: 8px 12px; resize: vertical; }
+.amp pre { background: var(--soft); border-radius: 8px; padding: 12px; margin: 8px 0; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.amp .name { display: block; margin: 12px 0; }
+.amp .demo { background: #fff; overflow: auto; }
+.amp .demo header { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; border-bottom: 3px solid; font-size: 18px; }
+.amp .demo nav { display: flex; gap: 22px; font-size: 15px; }
+.amp .demo-col { max-width: 1320px; margin: 0 auto; padding: 24px 16px 60px; }
+.amp #mail-builder { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 18px 0; min-height: 860px; }
+@media (max-width: 560px) { .amp .demo nav { display: none; } .amp .demo-col { padding: 16px 8px 40px; } }

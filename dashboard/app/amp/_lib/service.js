@@ -1,8 +1,8 @@
 // Order builder logic. Everything here runs on the server.
 import { createHash, randomBytes } from 'node:crypto';
 import * as adc from './adc.js';
-import { store } from './store.js';
-import { LDP_MIN } from './rules.js';
+import { adminLevel, isLocal, store } from './store.js';
+import { LDP_MIN, PRODUCT_NAMES } from './rules.js';
 import { censusFor, CENSUS_LABEL } from './census.js';
 import { priceOrder, floorViolations } from './pricing.js';
 import { ROUTE_RE, ZIP_RE, LDP_SIZE, PRODUCTS, sizeSupports, minimumFor, lockProducts } from './rules.js';
@@ -36,7 +36,7 @@ export async function publicConfig(id) {
   const c = await loadPartner(id);
   return {
     id, name: c.partner.name, theme: c.config.theme, button: c.config.button,
-    sample: !!c.platform.sample_pricing, mapKey: c.platform.google_maps_key || null,
+    mapKey: c.platform.google_maps_key || null,
     sizes: activeSizes(c).map((s) => ({ ...s, products: PRODUCTS.filter((p) => supports(c, s, p)) })).filter((s) => s.products.length),
     ldp: offered(c.config, 'LDP') && c.config.sizes.includes(LDP_SIZE), ldpSize: LDP_SIZE, ldpMin: minimumFor('LDP', c.platform, c.config), quoteDays: c.platform.quote_days,
   };
@@ -320,10 +320,15 @@ export async function createQuote({ partner, routes, sizeId, week, key }, user) 
 const hash = (t) => createHash('sha256').update(t).digest('hex');
 const UUID = /^[0-9a-f-]{36}$/i;
 
-export async function handoff({ quoteId }) {
+// Text a customer typed: one line, no control characters.
+const line = (v, max) => String(v ?? '').replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+export async function handoff({ quoteId, campaign }, only = null) {
   if (!UUID.test(quoteId ?? '')) bad('That quote was not found.');
   const quote = await store().quote(quoteId);
-  if (!quote) throw new AppError(404, 'That quote was not found.');
+  if (!quote || (only && quote.partner_id !== only)) throw new AppError(404, 'That quote was not found.');
+  const name = line(campaign, 80);
+  if (!name) bad('Give your campaign a name.');
   if (quote.expires_at < new Date().toISOString()) throw new AppError(410, 'This quote has expired. Build a new one to see current prices.');
   const c = await loadPartner(quote.partner_id);
   const s = quote.snapshot;
@@ -338,7 +343,7 @@ export async function handoff({ quoteId }) {
   const token = `ho_${randomBytes(24).toString('base64url')}`;
   try {
     await store().placeOrder({
-      quote, hash: hash(token), wholesale: s.wholesale_cents, minutes: c.platform.hold_minutes,
+      quote, hash: hash(token), wholesale: s.wholesale_cents, minutes: c.platform.hold_minutes, campaign: name,
       portions: s.portions.map((p) => ({ ...p, status: 'pending' })),
       holds: ldp ? ldp.atzs.map((a) => ({ geocode: a.code, week_of: ldp.in_home_week })) : [],
       routes: s.portions.flatMap((p) => p.routes.map((zipcrid) => ({ portion: p.id, zipcrid }))),
@@ -347,7 +352,12 @@ export async function handoff({ quoteId }) {
     if (e.message === 'held') throw new AppError(409, 'Someone else is checking out with that Discount Zone and week. Choose another week, or try again in an hour.', { soldOut: true });
     throw e;
   }
-  return { redirect: `/amp/checkout?handoff=${token}` };
+  // Only ever the address saved in admin, never one the page supplies.
+  const saved = c.config.embed?.checkout_url;
+  if (!saved) return { redirect: `/amp/checkout?handoff=${token}`, mock: true };
+  const url = new URL(saved);
+  url.searchParams.set('handoff', token);
+  return { redirect: url.href };
 }
 
 async function claimed(token) {
@@ -360,35 +370,113 @@ export async function checkoutView(token) {
   const o = await claimed(token);
   const partner = (await store().partners()).find((p) => p.id === o.partner_id);
   return {
-    id: o.id, status: o.status, total_cents: o.total_cents, expired: o.status === 'handed_off' && o.handoff_expires_at < new Date().toISOString(),
+    id: o.id, order_number: orderNumber(o), campaign_name: o.campaign_name, status: o.status, total_cents: o.total_cents, expired: o.status === 'handed_off' && o.handoff_expires_at < new Date().toISOString(),
     partner: { id: partner.id, name: partner.name, theme: partner.config.theme }, portions: o.portions.map(publicPortion),
   };
 }
 
 const step = (o, to, who) => [...(o.history ?? []), { at: new Date().toISOString(), from: o.status, to, who }];
 
-// The mock checkout's "payment". Nothing is charged. Safe to repeat.
+export const orderNumber = (o) => `GM-${o.order_number}`;
+
+// Mark an order paid and make its zone hold permanent. If money arrived but
+// something is off, flag it for a person and don't release production.
+async function settle(o, payment, problem, who) {
+  const need = o.portions.filter((p) => p.product === 'LDP').flatMap((p) => p.atzs).length;
+  const held = need && !problem ? await store().setHolds(o.id, { expires_at: null }) : [];
+  const why = problem ?? (held.length === need ? null : 'zone_taken');
+  const portions = o.portions.map((p) => ({ ...p, status: why ? 'action_required' : p.product === 'LDP' ? 'held' : 'pending' }));
+  const status = why ? 'action_required' : 'customer_paid';
+  const saved = await store().updateOrder(o.id, 'handed_off', { status, portions, payment: { ...payment, ...(why && { problem: why }) }, history: step(o, status, who) });
+  if (saved) await store().audit({ actor: who, action: 'order.paid', target: orderNumber(o), after: { status, problem: why, partner_order_id: payment.partner_order_id } });
+  return saved ?? store().order(o.id);
+}
+
+const lapsed = (o) => o.status === 'handed_off' && o.handoff_expires_at < new Date().toISOString();
+
+// The mock checkout stands in for a reseller's page. Nothing is charged.
 export async function mockPay(token, user) {
   const o = await claimed(token);
-  if (o.status !== 'handed_off') return checkoutView(token);
-  if (o.handoff_expires_at < new Date().toISOString()) throw new AppError(410, 'This checkout link has expired. Go back and start checkout again.');
-  const need = o.portions.filter((p) => p.product === 'LDP').flatMap((p) => p.atzs).length;
-  const held = need ? await store().setHolds(o.id, { expires_at: null }) : [];
-  const ok = held.length === need;
-  const portions = o.portions.map((p) => ({ ...p, status: p.product === 'LDP' ? (ok ? 'held' : 'action_required') : 'pending' }));
-  const status = ok ? 'customer_paid' : 'action_required';
-  const saved = await store().updateOrder(o.id, 'handed_off', { status, portions, history: step(o, status, user) });
-  if (saved) await store().audit({ actor: user, action: 'order.mock_paid', target: o.id, after: { status } });
+  if (lapsed(o)) throw new AppError(410, 'This checkout link has expired. Go back and start checkout again.');
+  if (o.status === 'handed_off') await settle(o, { partner_order_id: 'MOCK', amount_cents: o.total_cents, currency: 'USD', paid_at: new Date().toISOString() }, null, user);
   return checkoutView(token);
 }
 
-// ─── admin ──────────────────────────────────────────────────────────────────
-export async function adminState() {
-  const [platform, partners, orders, audit] = await Promise.all([getPlatform(), store().partners(), store().orders(), store().auditLog()]);
+// ─── public embed ───────────────────────────────────────────────────────────
+export const EMBED_KEY_RE = /^pk_live_[a-z0-9_]{8,64}$/;
+export async function embedPartner(key) {
+  const p = EMBED_KEY_RE.test(key ?? '') ? await store().partnerByKey(key) : null;
+  if (!p) throw new AppError(404, "This order builder doesn't exist.");
+  return p;
+}
+
+// ─── reseller API ───────────────────────────────────────────────────────────
+export async function apiKey(header) {
+  const key = /^Bearer (sk_live_[\w-]{43})$/.exec(header ?? '')?.[1];
+  const row = key ? await store().apiKeyByHash(hash(key)) : null;
+  if (row && !(Date.parse(row.last_used_at) > Date.now() - 60000)) await store().touchApiKey(row.id);
+  return row;
+}
+
+// What a reseller's server gets. It includes what they owe us, never our cost.
+function apiOrder(o) {
   return {
-    platform, partners, audit,
+    id: o.id, order_number: orderNumber(o), campaign_name: o.campaign_name, status: o.status, created_at: o.created_at,
+    currency: 'USD', customer_total_cents: o.total_cents, wholesale_due_cents: o.wholesale_cents,
+    payment: o.payment ?? null,
+    portions: o.portions.map((p) => ({
+      id: p.id, product: p.product, product_name: PRODUCT_NAMES[p.product], status: p.status, fulfilled_by: p.fulfilled_by,
+      size: p.sizeId, quantity: p.qty, in_home_week: p.in_home_week, proof_deadline: p.proof_deadline, mail_date: p.mail_date,
+      zones: p.atzs?.map((a) => a.code), routes: p.routes, total_cents: p.price.sell_cents,
+      lines: p.price.lines.map((l) => ({ type: l.type, quantity: l.qty, amount_cents: l.sell_cents })),
+    })),
+  };
+}
+async function apiOwned(key, id) {
+  const o = UUID.test(id ?? '') ? await store().order(id) : null;
+  if (!o || o.partner_id !== key.partner_id) throw new AppError(404, 'Order not found.');
+  return o;
+}
+export async function apiClaim(key, token) {
+  const o = /^ho_[\w-]{32}$/.test(token ?? '') ? await store().orderByHash(hash(token)) : null;
+  if (!o || o.partner_id !== key.partner_id) throw new AppError(404, 'Handoff not found.');
+  if (lapsed(o)) throw new AppError(410, 'This handoff has expired. Send the customer back to the builder.');
+  return apiOrder(o);
+}
+export const apiGetOrder = async (key, id) => apiOrder(await apiOwned(key, id));
+
+// Safe to repeat: the same partner_order_id always returns the same order.
+export async function apiPayment(key, id, b) {
+  const o = await apiOwned(key, id);
+  if (!['paid', 'failed'].includes(b.status)) bad('status must be "paid" or "failed".');
+  const ref = line(b.partner_order_id, 80);
+  if (!ref) bad('partner_order_id is required.');
+  if (!Number.isInteger(b.amount_cents) || b.amount_cents < 0) bad('amount_cents must be a whole number of cents.');
+  if (typeof b.currency !== 'string') bad('currency is required, such as "USD".');
+  const paidAt = b.paid_at == null ? new Date() : new Date(b.paid_at);
+  if (Number.isNaN(+paidAt)) bad('paid_at must be a date and time.');
+  const who = `api:${key.prefix}`;
+  const repeat = (x) => { if (x.payment?.partner_order_id === ref) return apiOrder(x); throw new AppError(409, `This order is already ${x.status}, so the payment wasn't recorded.`); };
+  if (o.status !== 'handed_off') return repeat(o);
+  if (b.status === 'failed') {
+    await store().audit({ actor: who, action: 'order.payment_failed', target: orderNumber(o), after: { partner_order_id: ref } });
+    return apiOrder(o);
+  }
+  const quote = await store().quote(o.quote_id);
+  const problem = b.amount_cents !== o.total_cents || b.currency.toUpperCase() !== 'USD' ? 'amount_mismatch'
+    : quote.expires_at < new Date().toISOString() ? 'quote_expired' : null;
+  const payment = { partner_order_id: ref, partner_customer_id: line(b.partner_customer_id, 80) || undefined, amount_cents: b.amount_cents, currency: b.currency.toUpperCase().slice(0, 8), paid_at: paidAt.toISOString() };
+  return repeat(await settle(o, payment, problem, who));
+}
+
+// ─── admin ──────────────────────────────────────────────────────────────────
+export async function adminState(user) {
+  const [platform, partners, orders, audit, keys] = await Promise.all([getPlatform(), store().partners(), store().orders(), store().auditLog(),
+    adminLevel(user) === 'admin' ? store().apiKeys() : null]);
+  return {
+    platform, partners: partners.map((p) => ({ ...p, config: { ...p.config, embed: embedOf(p.config) } })), audit, keys,
     orders: orders.map((o) => ({
-      id: o.id, partner_id: o.partner_id, status: o.status, total_cents: o.total_cents, wholesale_cents: o.wholesale_cents, created_at: o.created_at,
+      id: o.id, order_number: orderNumber(o), campaign_name: o.campaign_name, payment: o.payment, partner_id: o.partner_id, status: o.status, total_cents: o.total_cents, wholesale_cents: o.wholesale_cents, created_at: o.created_at,
       portions: o.portions.map((p) => ({ id: p.id, product: p.product, qty: p.qty, sizeId: p.sizeId, status: p.status, atzs: p.atzs?.map((a) => a.code), in_home_week: p.in_home_week, proof_deadline: p.proof_deadline, mail_date: p.mail_date, confirmation: p.confirmation, fulfilled_by: p.fulfilled_by })),
     })),
   };
@@ -413,6 +501,40 @@ const rate = (v, name) => (isRate(v) ? v : bad(`${name} must be a dollar amount.
 const count = (v, name) => (isCount(v) ? v : bad(`${name} must be a whole number.`));
 const conflict = () => { throw new AppError(409, 'Someone else saved changes first. Reload the page and try again.'); };
 
+const embedOf = (c) => ({ domains: c.embed?.domains ?? [], checkout_url: c.embed?.checkout_url ?? '' });
+const localHost = (u) => isLocal() && u.protocol === 'http:' && u.hostname === 'localhost';
+function webAddress(v, name) {
+  let u;
+  try { u = new URL(String(v).trim()); } catch { bad(`${name} must be a full web address, starting with https://.`); }
+  if ((u.protocol !== 'https:' && !localHost(u)) || u.username || u.password || !(u.hostname.includes('.') || localHost(u))) bad(`${name} must be a full web address, starting with https://.`);
+  return u;
+}
+function cleanEmbed(x) {
+  const domains = [...new Set((x?.domains ?? []).map((d) => String(d).trim()).filter(Boolean).map((d) => webAddress(d, 'Each approved website').origin))];
+  if (domains.length > 20) bad('Approve up to 20 websites.');
+  const checkout = String(x?.checkout_url ?? '').trim();
+  if (domains.length && !checkout) bad('Add the checkout address before approving websites.');
+  return { domains, checkout_url: checkout ? webAddress(checkout, 'The checkout address').href : '' };
+}
+
+export async function createApiKey({ partner, label }, user) {
+  const p = (await store().partners()).find((x) => x.id === partner);
+  if (!p) throw new AppError(404, 'Partner not found.');
+  const name = line(label, 60);
+  if (!name) bad('Give the key a name, such as "Website".');
+  if ((await store().apiKeys()).filter((k) => k.partner_id === p.id && !k.revoked_at).length >= 5) bad('Revoke a key first. Each partner can have five.');
+  const key = `sk_live_${randomBytes(32).toString('base64url')}`;
+  const row = await store().addApiKey({ partner_id: p.id, label: name, prefix: `${key.slice(0, 12)}…${key.slice(-4)}`, key_hash: hash(key), created_by: user });
+  await store().audit({ actor: user, action: 'api_key.created', target: p.id, after: { label: name, prefix: row.prefix } });
+  return { ...row, key }; // the only time the key leaves the server
+}
+export async function revokeApiKey({ id }, user) {
+  const row = UUID.test(id ?? '') ? await store().revokeApiKey(id) : null;
+  if (!row) throw new AppError(404, 'That key is already revoked.');
+  await store().audit({ actor: user, action: 'api_key.revoked', target: row.partner_id, after: { prefix: row.prefix } });
+  return { ok: true };
+}
+
 export async function savePartner({ id, version, name, status, config: x }, user) {
   const [platform, partners] = await Promise.all([getPlatform(), store().partners()]);
   const before = partners.find((p) => p.id === id);
@@ -436,6 +558,9 @@ export async function savePartner({ id, version, name, status, config: x }, user
     button: String(x.button ?? '').trim().slice(0, 40) || 'Continue to checkout',
     theme: { ...Object.fromEntries(['primary', 'accent', 'route', 'selected', 'atz', 'ldp'].map((k) => [k, color(x.theme[k])])), radius: Math.min(24, count(x.theme.radius, 'Corner radius')) },
   };
+  config.embed = cleanEmbed(x.embed);
+  // These decide where customers and their orders go, so staff can't change them.
+  if (adminLevel(user) !== 'admin' && JSON.stringify(config.embed) !== JSON.stringify(embedOf(before.config))) throw new AppError(403, 'Only an admin can change the website embed settings.');
   if (!config.sizes.length) bad('Offer at least one size.');
   const violations = floorViolations(platform.config, config);
   if (violations.length) throw new AppError(422, `${violations.length} price${violations.length > 1 ? 's are' : ' is'} below wholesale.`, { violations });
@@ -453,7 +578,7 @@ export async function savePlatform({ version, config: x }, user) {
   const per = (o, list, fn, name) => Object.fromEntries(list.map((p) => [p, fn(o?.[p], name)]));
   const config = {
     ...old,
-    sample_pricing: !!x.sample_pricing, google_maps_key: key,
+    google_maps_key: key,
     sizes: old.sizes.map((s) => ({ ...s, active: !!x.sizes.find((y) => y.id === s.id)?.active })),
     minimums: per(x.minimums, PRODUCTS, count, 'Minimums'),
     lead_days: per(x.lead_days, ['EDDM', 'SATURATION'], count, 'Lead times'),

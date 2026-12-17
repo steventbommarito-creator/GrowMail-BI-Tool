@@ -1,7 +1,9 @@
-// Storage. Uses the "amp" schema in the dashboard's Supabase project, through
-// the signed-in user's own session. With no Supabase settings at all (local
-// tests only), it keeps everything in memory.
+// Storage. Uses the "amp" schema in the dashboard's Supabase project. With
+// AMP_SUPABASE_SECRET_KEY set, the server reads and writes it directly, which
+// the public embed needs. Without it, only signed-in staff can use /amp. With no
+// Supabase settings at all (local tests only), it keeps everything in memory.
 import { createServerClient } from '@supabase/ssr';
+import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_PLATFORM, DEFAULT_PARTNERS } from './defaults.js';
@@ -9,7 +11,16 @@ import { AppError } from './adc.js';
 
 export const isLocal = () => !process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NODE_ENV !== 'production';
 
+let direct;
 async function client() {
+  const secret = process.env.AMP_SUPABASE_SECRET_KEY;
+  if (!secret) return session();
+  direct ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, secret, { db: { schema: 'amp' }, auth: { persistSession: false, autoRefreshToken: false } });
+  return direct;
+}
+export const publicReady = () => isLocal() || !!process.env.AMP_SUPABASE_SECRET_KEY;
+
+async function session() {
   const jar = await cookies();
   return createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
     db: { schema: 'amp' },
@@ -23,14 +34,22 @@ async function client() {
 // Every page and API call checks this, on top of the site-wide login gate.
 export async function currentUser() {
   if (isLocal()) return 'local@growmail.com';
-  const { data: { user } } = await (await client()).auth.getUser();
+  const { data: { user } } = await (await session()).auth.getUser();
   return user?.email?.endsWith('@growmail.com') ? user.email : null;
+}
+
+// Admins are listed in AMP_ADMIN_EMAILS, separated by commas.
+export function adminLevel(user) {
+  if (isLocal()) return 'admin';
+  const list = (process.env.AMP_ADMIN_EMAILS ?? '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
+  if (!list.length) return 'staff'; // nobody listed yet: staff can edit prices, nobody can manage keys
+  return list.includes(user.toLowerCase()) ? 'admin' : 'none';
 }
 
 function unwrap({ data, error }) {
   if (!error) return data;
-  if (['PGRST106', 'PGRST205', '42P01', '3F000'].includes(error.code)) {
-    throw new AppError(503, "The AMP database isn't set up yet. Run the amp migration and add \"amp\" to Supabase's exposed schemas.", { setup: true });
+  if (['PGRST106', 'PGRST202', 'PGRST204', 'PGRST205', '42P01', '42703', '3F000'].includes(error.code)) {
+    throw new AppError(503, "The AMP database isn't set up yet. Run the amp migrations and add \"amp\" to Supabase's exposed schemas.", { setup: true });
   }
   if (error.code === '23505' && /ldp_holds/.test(error.message)) throw new AppError(409, 'held');
   if (/quote_expired/.test(error.message)) throw new AppError(410, 'This quote has expired. Build a new one to see current prices.');
@@ -69,7 +88,7 @@ const supa = {
   async placeOrder(a) {
     return unwrap(await (await client()).rpc('place_order', {
       p_quote: a.quote.id, p_hash: a.hash, p_portions: a.portions, p_wholesale: a.wholesale,
-      p_holds: a.holds, p_routes: a.routes, p_minutes: a.minutes,
+      p_holds: a.holds, p_routes: a.routes, p_minutes: a.minutes, p_campaign: a.campaign,
     }));
   },
   async orderByHash(h) { return unwrap(await (await client()).from('orders').select('*').eq('handoff_hash', h).maybeSingle()); },
@@ -83,14 +102,21 @@ const supa = {
   async setHolds(orderId, fields) {
     return unwrap(await (await client()).from('ldp_holds').update(fields).eq('order_id', orderId).eq('status', 'held').select());
   },
+  async partnerByKey(key) { return unwrap(await (await client()).from('partners').select('*').eq('embed_key', key).maybeSingle()); },
+  async apiKeys() { return unwrap(await (await client()).from('api_keys').select('id,partner_id,label,prefix,created_by,created_at,last_used_at,revoked_at').order('created_at')); },
+  async addApiKey(row) { return unwrap(await (await client()).from('api_keys').insert(row).select('id,partner_id,label,prefix,created_at').single()); },
+  async revokeApiKey(id) { return unwrap(await (await client()).from('api_keys').update({ revoked_at: new Date().toISOString() }).eq('id', id).is('revoked_at', null).select('id,partner_id,prefix').maybeSingle()); },
+  async apiKeyByHash(h) { return unwrap(await (await client()).from('api_keys').select('*').eq('key_hash', h).is('revoked_at', null).maybeSingle()); },
+  async touchApiKey(id) { unwrap(await (await client()).from('api_keys').update({ last_used_at: new Date().toISOString() }).eq('id', id)); },
+  async rateOk(key, seconds, max) { return unwrap(await (await client()).rpc('rate_ok', { p_key: key, p_seconds: seconds, p_max: max })); },
   async audit(row) { unwrap(await (await client()).from('audit_log').insert(row)); },
   async auditLog() { return unwrap(await (await client()).from('audit_log').select('id,actor,action,target,created_at').order('id', { ascending: false }).limit(60)); },
 };
 
 const m = (globalThis.__ampMemory ??= {
   platform: { version: 1, config: structuredClone(DEFAULT_PLATFORM) },
-  partners: structuredClone(DEFAULT_PARTNERS).map((p) => ({ ...p, version: 1 })),
-  quotes: [], orders: [], holds: [], audit: [],
+  partners: structuredClone(DEFAULT_PARTNERS).map((p) => ({ ...p, version: 1, embed_key: `pk_live_local_${p.id}` })),
+  quotes: [], orders: [], holds: [], audit: [], keys: [], hits: new Map(),
 });
 const now = () => new Date().toISOString();
 const memory = {
@@ -106,7 +132,7 @@ const memory = {
   },
   async addQuote(q) { const row = { id: randomUUID(), created_at: now(), ...q }; m.quotes.push(row); return structuredClone(row); },
   quote: async (id) => structuredClone(m.quotes.find((q) => q.id === id)),
-  async placeOrder({ quote, hash, portions, wholesale, holds, minutes }) {
+  async placeOrder({ quote, hash, portions, wholesale, holds, minutes, campaign }) {
     let o = m.orders.find((x) => x.quote_id === quote.id);
     if (o && o.status !== 'handed_off') throw new AppError(409, 'This quote has already been ordered.');
     const busy = (h) => m.holds.some((x) => x.geocode === h.geocode && x.week_of === h.week_of && x.order_id !== o?.id
@@ -114,10 +140,10 @@ const memory = {
     if (holds.some(busy)) throw new AppError(409, 'held');
     const until = new Date(Date.now() + minutes * 60000).toISOString();
     if (!o) {
-      o = { id: randomUUID(), partner_id: quote.partner_id, quote_id: quote.id, status: 'handed_off', portions, total_cents: quote.total_cents, wholesale_cents: wholesale, history: [{ at: now(), to: 'handed_off' }], created_at: now() };
+      o = { id: randomUUID(), order_number: 10001 + m.orders.length, payment: null, partner_id: quote.partner_id, quote_id: quote.id, status: 'handed_off', portions, total_cents: quote.total_cents, wholesale_cents: wholesale, history: [{ at: now(), to: 'handed_off' }], created_at: now() };
       m.orders.unshift(o);
     }
-    Object.assign(o, { handoff_hash: hash, handoff_expires_at: until });
+    Object.assign(o, { handoff_hash: hash, handoff_expires_at: until, campaign_name: campaign });
     m.holds = m.holds.filter((h) => !(h.order_id === o.id && h.status === 'held'));
     m.holds.push(...holds.map((h) => ({ ...h, order_id: o.id, status: 'held', expires_at: until })));
     return structuredClone(o);
@@ -133,6 +159,17 @@ const memory = {
     const list = m.holds.filter((h) => h.order_id === orderId && h.status === 'held');
     list.forEach((h) => Object.assign(h, fields));
     return list;
+  },
+  partnerByKey: async (key) => structuredClone(m.partners.find((p) => p.embed_key === key)),
+  apiKeys: async () => m.keys.map(({ key_hash, ...k }) => k),
+  async addApiKey(row) { const k = { id: randomUUID(), created_at: now(), last_used_at: null, revoked_at: null, ...row }; m.keys.push(k); const { key_hash, ...safe } = k; return safe; },
+  async revokeApiKey(id) { const k = m.keys.find((x) => x.id === id && !x.revoked_at); return k ? Object.assign(k, { revoked_at: now() }) : null; },
+  apiKeyByHash: async (h) => structuredClone(m.keys.find((k) => k.key_hash === h && !k.revoked_at)),
+  async touchApiKey(id) { m.keys.find((k) => k.id === id).last_used_at = now(); },
+  async rateOk(key, seconds, max) {
+    const h = m.hits.get(key);
+    if (!h || h.at < Date.now() - seconds * 1000) { m.hits.set(key, { at: Date.now(), n: 1 }); return max >= 1; }
+    return ++h.n <= max;
   },
   async audit(row) { m.audit.unshift({ id: m.audit.length + 1, created_at: now(), ...row }); },
   auditLog: async () => m.audit.slice(0, 60).map(({ before, after, ...r }) => r),

@@ -26,7 +26,6 @@ const layer = (factor, ldp) => ({
 });
 
 export const DEFAULT_PLATFORM = {
-  sample_pricing: true,
   google_maps_key: '',
   sizes: SIZES,
   minimums: { EDDM: 200, SATURATION: 200, LDP: LDP_MIN },

@@ -5,7 +5,7 @@ import MapView from './MapView';
 import PlaceSearch from './PlaceSearch';
 import Calendar, { firstMonth, priced } from './Calendar';
 import Unlock, { Confetti } from './Unlock';
-import { api, day, longDay, mapTheme, money, num, plural, rate, themeVars } from '../_lib/ui.js';
+import { api, setEmbedKey, day, longDay, mapTheme, money, num, plural, rate, themeVars } from '../_lib/ui.js';
 import { PRODUCT_NAMES } from '../_lib/rules.js';
 
 const STEPS = ['Area', 'Size and date', 'Review'];
@@ -60,7 +60,7 @@ function Where({ onClose, children }) {
   );
 }
 
-export default function Builder({ partner }) {
+export default function Builder({ partner = '', embed = null }) {
   const [cfg, setCfg] = useState(null);
   const [fatal, setFatal] = useState('');
   const [dark, setDark] = useState(false);
@@ -90,14 +90,22 @@ export default function Builder({ partner }) {
   const [party, setParty] = useState(0);
   const [before, setBefore] = useState(null); // what Undo goes back to
   const [quote, setQuote] = useState(null);
+  const [campaign, setCampaign] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const panel = useRef(null);
   const call = useRef(0);
 
+  const framed = !!embed;
+  const parent = embed?.parent;
+  // Tells the reseller's page what happened. No personal data or prices.
+  const tell = useCallback((type, more) => { if (parent && window.parent !== window) window.parent.postMessage({ source: 'mail-builder', type, ...more }, parent); }, [parent]);
+
   useEffect(() => {
-    api(`builder/config?partner=${encodeURIComponent(partner)}`).then(setCfg, (e) => setFatal(e.message));
-  }, [partner]);
+    setEmbedKey(embed?.key ?? null);
+    api(`builder/config?partner=${encodeURIComponent(partner)}`).then((c) => { setCfg(c); tell('ready'); }, (e) => setFatal(e.message));
+  }, [partner, embed?.key, tell]);
+  useEffect(() => { if (cfg) tell('step_changed', { step: step + 1 }); }, [cfg, step, tell]);
   useEffect(() => { panel.current?.scrollTo(0, 0); panel.current?.querySelector('h1')?.focus({ preventScroll: true }); }, [step]);
 
   const byId = useMemo(() => new Map(routes.map((r) => [r.id, r])), [routes]);
@@ -281,11 +289,17 @@ export default function Builder({ partner }) {
 
   async function makeQuote() {
     const q = await run('Locking your price…', () => api('builder/quote', { partner, routes: [...selected], sizeId: chosen.sizeId, week: pick.week, key: pick.key }));
-    if (q) { setQuote(q); setStep(2); }
+    if (!q) return;
+    setCampaign((old) => old || `${near || routes.find((r) => selected.has(r.id))?.zip || 'Mailing'}, week of ${day(pick.week)}`.slice(0, 80));
+    setQuote(q); setStep(2); tell('quote_created');
   }
   async function checkout() {
-    const r = await run('Checking availability and saving your order…', () => api('builder/handoff', { quoteId: quote.id }));
-    if (r) window.location.assign(r.redirect);
+    const r = await run('Checking availability and saving your order…', () => api('builder/handoff', { quoteId: quote.id, campaign }));
+    if (!r) return;
+    if (!framed || window.parent === window) { window.location.assign(r.redirect); return; }
+    if (!parent) { setError('Checkout isn’t set up for this website yet.'); return; }
+    setBusy('Taking you to checkout…');
+    tell('checkout_started', { url: r.redirect });
   }
 
   if (fatal) return <div className="center"><h1>Order builder unavailable</h1><p>{fatal}</p></div>;
@@ -346,7 +360,6 @@ export default function Builder({ partner }) {
 
       <main className="panel" ref={panel}>
         <div className="body" key={step}>
-          {cfg.sample && <p className="sample">Sample pricing. These are placeholder rates, not a real offer.</p>}
 
           {step === 0 && <>
             <h1 tabIndex={-1}>Where should your mail go?</h1>
@@ -414,6 +427,7 @@ export default function Builder({ partner }) {
 
           {step === 2 && quote && <>
             <h1 tabIndex={-1}>Review your order</h1>
+            <label className="name">Campaign name<input value={campaign} maxLength={80} onChange={(e) => setCampaign(e.target.value)} /><small>So you can find this order later.</small></label>
             {quote.portions.map((p) => (
               <article className="card" key={p.product}>
                 <div className="row between"><h2>{PRODUCT_NAMES[p.product]}</h2><b>{money(p.sell_cents)}</b></div>
@@ -424,7 +438,7 @@ export default function Builder({ partner }) {
               </article>))}
             <div className="total"><span>Total</span><b>{money(quote.total_cents)}</b></div>
             <p className="muted">Price held until {new Date(quote.expires_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}. Dates are estimates, and Discount Zone space isn’t reserved until you check out.</p>
-            <button type="button" className="btn wide big" disabled={!!busy} onClick={checkout}>{cfg.button}</button>
+            <button type="button" className="btn wide big" disabled={!!busy || !campaign.trim()} onClick={checkout}>{cfg.button}</button>
           </>}
 
           {busy && !(planView && !calendar) && <Busy>{busy}</Busy>}

@@ -25,10 +25,16 @@ export const day = f({ month: 'short', day: 'numeric' });
 export const longDay = f({ weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 export const plural = (n, word) => `${num(n)} ${word}${n === 1 ? '' : 's'}`;
 
+// Inside a reseller's frame, builder calls use the public API with the embed key.
+let embedKey = null;
+export const setEmbedKey = (key) => { embedKey = key; };
+
 export async function api(path, body) {
   let res;
+  const to = embedKey ? path.replace(/^builder\//, 'public/') : path;
+  const headers = { ...(body && { 'Content-Type': 'application/json' }), ...(embedKey && { 'X-Amp-Key': embedKey }) };
   try {
-    res = await fetch(`/amp/api/${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+    res = await fetch(`/amp/api/${to}`, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
   } catch { throw new Error("We couldn't reach the server. Check your connection and try again."); }
   if (res.redirected) throw new Error('You were signed out. Reload the page to sign in again.');
   const data = await res.json().catch(() => null);
