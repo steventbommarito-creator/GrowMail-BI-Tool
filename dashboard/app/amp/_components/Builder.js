@@ -2,6 +2,7 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import MapView from './MapView';
+import PlaceSearch from './PlaceSearch';
 import Calendar, { firstMonth, priced } from './Calendar';
 import Unlock, { Confetti } from './Unlock';
 import { api, day, longDay, mapTheme, money, num, plural, rate, themeVars } from '../_lib/ui.js';
@@ -44,6 +45,21 @@ function score(r, p) {
 const Notice = ({ kind = 'info', children }) => (children ? <div className={`notice ${kind}`} role={kind === 'error' ? 'alert' : 'status'}>{children}</div> : null);
 const Busy = ({ children }) => <p className="busy" role="status"><i />{children}</p>;
 
+// Asks for the one thing every order needs before anything else.
+function Where({ onClose, children }) {
+  const box = useRef(null);
+  // showModal focuses the close button, so move to the box the customer needs.
+  useEffect(() => { if (!box.current.open) box.current.showModal(); box.current.querySelector('input')?.focus(); }, []);
+  return (
+    <dialog ref={box} className="where" aria-labelledby="where" onClose={onClose}>
+      <button type="button" className="ghost x" aria-label="Close" onClick={() => box.current.close()}>×</button>
+      <h1 id="where">Where should your mail go?</h1>
+      <p>Enter a location and we’ll show the homes you can reach, who lives there and what it costs.</p>
+      {children}
+    </dialog>
+  );
+}
+
 export default function Builder({ partner }) {
   const [cfg, setCfg] = useState(null);
   const [fatal, setFatal] = useState('');
@@ -55,6 +71,7 @@ export default function Builder({ partner }) {
   const [fitKey, setFitKey] = useState(0);
   const [query, setQuery] = useState('');
   const [miles, setMiles] = useState(2);
+  const [asking, setAsking] = useState(true); // the opening "where" dialog
   const [near, setNear] = useState('');
   const [census, setCensus] = useState({});
   const [censusState, setCensusState] = useState('');
@@ -153,12 +170,10 @@ export default function Builder({ partner }) {
     setAtzs((old) => [...new Map([...old, ...found.atzs].map((a) => [a.code, a])).values()]);
   }
 
-  async function search(e) {
-    e.preventDefault();
-    const zips = query.match(/^[\s,]*\d{5}([\s,]+\d{5})*[\s,]*$/) ? query.match(/\d{5}/g) : null;
-    const found = await run('Finding carrier routes…', () => api('builder/search', zips ? { zips } : { address: query, miles }));
+  async function search(where) {
+    const found = await run('Finding carrier routes…', () => api('builder/search', where));
     if (!found) return;
-    setRoutes(found.routes); setAtzs(found.atzs); setNear(found.center?.address ?? '');
+    setRoutes(found.routes); setAtzs(found.atzs); setNear(where.point?.label ?? found.center?.address ?? ''); setAsking(false);
     change((s) => s.clear()); setPlan(null); setFitKey((k) => k + 1);
   }
 
@@ -179,11 +194,11 @@ export default function Builder({ partner }) {
   }
 
   // Ask what it would take to reach a Discount Zone, shortly after each change.
-  const asking = useRef(0);
+  const planSeq = useRef(0);
   useEffect(() => {
     // After an unlock the card already describes this exact selection.
     if (!cfg?.ldp || !routes.length || working || before || step !== 0) return undefined;
-    const mine = ++asking.current;
+    const mine = ++planSeq.current;
     setPlanning(true);
     const t = setTimeout(async () => {
       const from = selected.size ? routes.filter((r) => selected.has(r.id)) : routes;
@@ -192,7 +207,7 @@ export default function Builder({ partner }) {
       from.forEach((r) => walk(r.geometry.coordinates));
       let next = null;
       try { next = await api('builder/unlock', { partner, routes: [...selected], zones: atzs.map((a) => a.code).slice(0, 300), center: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] }); } catch { /* the builder works without it */ }
-      if (mine === asking.current) { setPlan(next); setPlanning(false); }
+      if (mine === planSeq.current) { setPlan(next); setPlanning(false); }
     }, 500);
     return () => clearTimeout(t);
   }, [cfg, partner, routes, atzs, selected, working, before, step]);
@@ -284,6 +299,7 @@ export default function Builder({ partner }) {
   const shownTotal = quote?.total_cents ?? chosen?.total_cents;
   const reach = [true, selected.size > 0, !!quote || !!chosen];
   const planView = step === 1;
+  const where = { mapKey: cfg.mapKey, query, setQuery, miles, setMiles, onSearch: search, busy: !!busy };
 
   return (
     <div className={`root builder ${planView ? 'planning' : ''}`} data-mode={dark ? 'dark' : 'light'} style={themeVars(cfg.theme)}>
@@ -297,6 +313,10 @@ export default function Builder({ partner }) {
         <button type="button" className="ghost mode" onClick={() => setDark(!dark)}>{dark ? 'Light' : 'Dark'}</button>
       </header>
 
+      {asking && step === 0 && <Where onClose={() => { setAsking(false); setError(''); }}>
+        <PlaceSearch {...where} big label="Address, ZIP codes or city" action="Show my area" />
+        {busy ? <Busy>{busy}</Busy> : <Notice kind="error">{error}</Notice>}
+      </Where>}
       {party > 0 && <Confetti key={party} colors={[cfg.theme.ldp, cfg.theme.selected, cfg.theme.primary, cfg.theme.accent]} />}
       <section className="stage" aria-label={planView ? 'Calendar' : 'Map'}>
         <MapView hidden={view !== 'map' || planView} routes={routes} atzs={cfg.ldp ? atzs : NONE} selected={selected} onToggle={working ? NOOP : toggle} mapKey={cfg.mapKey} theme={colors} dark={dark} shades={shading?.map ?? null} fitKey={fitKey} onFail={() => setView('list')} />
@@ -331,13 +351,7 @@ export default function Builder({ partner }) {
 
           {step === 0 && <>
             <h1 tabIndex={-1}>Where should your mail go?</h1>
-            <form className="search" onSubmit={search}>
-              <label htmlFor="q">ZIP codes, or an address</label>
-              <div className="row"><input id="q" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="34689 or 100 Main St, Tampa FL" autoComplete="off" required />
-                <button className="btn" disabled={!!busy}>Search</button></div>
-              <label className="inline">Distance from an address
-                <select value={miles} onChange={(e) => setMiles(+e.target.value)}>{[1, 2, 3, 5, 10, 20].map((m) => <option key={m} value={m}>{plural(m, 'mile')}</option>)}</select></label>
-            </form>
+            {!asking && <PlaceSearch {...where} label="Address, ZIP codes or city" action="Search" />}
             {routes.length > 0 && <>
               <div className="row between"><p>{plural(routes.length, 'route')} found{near ? ` around ${near}` : ''}. Click the map or use the list to choose.</p></div>
               <div className="row"><button type="button" className="ghost" onClick={() => change((s) => routes.forEach((r) => s.add(r.id)))}>Select all</button>
@@ -415,7 +429,7 @@ export default function Builder({ partner }) {
           </>}
 
           {busy && !(planView && !calendar) && <Busy>{busy}</Busy>}
-          <Notice kind="error">{error}</Notice>
+          <Notice kind="error">{asking && step === 0 ? '' : error}</Notice>
         </div>
       </main>
 

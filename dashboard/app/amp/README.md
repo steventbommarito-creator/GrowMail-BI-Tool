@@ -36,7 +36,8 @@ orders. Live at `tools.growmail.com/amp`, behind the normal @growmail.com login.
 - Demographics choose areas, not people. The copy must say so.
 
 ## How the flow works
-1. **Area:** search ZIPs or an address, pick routes on the map or list. Census facts and best-match shading. The unlock card shows a meter toward 10,000.
+1. **Area:** a dialog asks for an address, ZIP or city first. Google suggestions need Places API (New) on the key; without it the box still works.
+   Then pick routes on the map or list. Census facts and best-match shading. The unlock card shows a meter toward 10,000.
 2. **Size and date:** calendar with price bars. Clicking a bar picks the week and product together. Changing size reprices every week.
    A product that can't use the chosen size is priced at the first size it can use, and labeled with it.
 3. **Review**, then mock checkout. No card is charged.
@@ -59,7 +60,8 @@ slightly from the sum of its routes.
 - `_lib/adc.js`: live routes, zones and week availability. `census.js`: Census figures, needs `CENSUS_API_KEY` (already in Vercel)
 - `_lib/store.js`: Supabase, or memory when no Supabase settings exist (local only)
 - `_lib/defaults.js`: starting catalog and two demo partners, `growmail` and `sunrise`
-- `_components/`: `Builder` (main flow), `Calendar`, `Unlock`, `MapView` (OpenStreetMap or Google), `Admin`, `Checkout`
+- `_lib/google.js`: loads Google Maps once, for the map and the address suggestions
+- `_components/`: `Builder` (main flow), `PlaceSearch` (address box with suggestions, used in the opening dialog and the panel), `Calendar`, `Unlock`, `MapView` (OpenStreetMap or Google), `Admin`, `Checkout`
 - `amp.css`: every rule is scoped under `.amp`. Avoid Tailwind class names for custom classes; they clash
 - Outside this folder: `components/BiChrome.js`, its wrappers in `app/layout.js`, the `leaflet` package, and
   `supabase/migrations/20261217120000_amp_order_builder.sql`

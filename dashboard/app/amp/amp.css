@@ -82,7 +82,27 @@
 .amp .panel { grid-area: panel; overflow: auto; border-left: 1px solid var(--line); }
 .amp .body { padding: 20px; animation: amp-in .3s ease-out; }
 .amp .search { margin: 14px 0; }
-.amp .search .row { flex-wrap: nowrap; margin-top: 4px; }
+.amp .search .row { flex-wrap: nowrap; margin-top: 4px; align-items: stretch; }
+.amp .search .btn { white-space: nowrap; }
+.amp .combo { position: relative; flex: 1; min-width: 0; }
+.amp .suggest { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; right: 0; background: var(--card); border: 1px solid var(--line); border-radius: min(var(--radius), 12px); box-shadow: 0 12px 32px rgb(0 0 0 / .2); overflow: hidden; }
+.amp .suggest ul { list-style: none; margin: 0; padding: 4px; }
+.amp .suggest li { padding: 8px 10px; min-height: 44px; cursor: pointer; border-radius: min(var(--radius), 8px); line-height: 1.3; }
+.amp .suggest li[aria-selected=true] { background: var(--soft); }
+.amp .suggest b { font-weight: 600; }
+.amp .suggest p { margin: 0; padding: 5px 14px 7px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); text-align: right; }
+.amp .where { position: fixed; margin: 14vh auto auto; width: min(600px, calc(100vw - 24px)); max-width: none; max-height: none; overflow: visible; padding: 28px; border: 0; border-radius: calc(var(--radius) + 6px); background: var(--card); color: var(--text); box-shadow: 0 24px 70px rgb(0 0 0 / .35); animation: amp-in .3s ease-out; }
+.amp .where::backdrop { background: rgb(10 14 24 / .5); backdrop-filter: blur(3px); }
+.amp .where h1 { font-size: 28px; padding-right: 48px; }
+.amp .where .x { position: absolute; top: 18px; right: 18px; width: 44px; min-height: 44px; padding: 0; font-size: 22px; line-height: 1; }
+.amp .where .search { margin-bottom: 0; }
+.amp .large input { min-height: 54px; font-size: 17px; }
+@media (max-width: 560px) {
+  .amp .where { margin-top: 12px; padding: 20px 16px; }
+  .amp .where h1 { font-size: 23px; }
+  .amp .large .row { flex-direction: column; }
+  .amp .large .btn { min-height: 50px; }
+}
 .amp :is(.grid2, .grid3, .grid4) { display: grid; gap: 12px; align-items: start; }
 .amp .grid2 { grid-template-columns: 1fr 1fr; }
 .amp .grid3 { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }

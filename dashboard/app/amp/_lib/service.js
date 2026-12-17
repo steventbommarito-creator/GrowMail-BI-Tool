@@ -54,11 +54,18 @@ export async function searchArea(body) {
     if (!zips.length || zips.length > 200 || !zips.every((z) => typeof z === 'string' && ZIP_RE.test(z))) bad('Enter up to 200 five-digit ZIP codes.');
     routes = await adc.routesByZips(zips);
   } else {
-    const address = String(body.address ?? '').trim().slice(0, 200);
     const miles = Number(body.miles);
-    if (address.length < 3) bad('Enter an address or ZIP code.');
     if (!(miles > 0 && miles <= 20)) bad('Choose a distance up to 20 miles.');
-    center = await adc.geocode(address);
+    if (body.point) {
+      // A suggestion the customer picked already has its location. These bounds cover the US and Puerto Rico.
+      const { lat, lon } = body.point;
+      if (!(lat > 17 && lat < 72 && lon > -180 && lon < -65)) bad('Choose a place in the United States.');
+      center = { lat, lon };
+    } else {
+      const address = String(body.address ?? '').trim().slice(0, 200);
+      if (address.length < 3) bad('Enter an address, ZIP code or city.');
+      center = await adc.geocode(address);
+    }
     routes = await adc.routesByWkt(adc.circleWkt(center, miles));
   }
   if (!routes.length) throw new AppError(404, 'No carrier routes were found there. Try another ZIP code or a wider distance.');

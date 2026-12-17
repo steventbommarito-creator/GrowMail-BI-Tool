@@ -122,7 +122,7 @@ function PlatformForm({ platform, reload }) {
   const pair = (key, label) => ['cost', 'floor'].map((k) => <label key={key + k}>{label}, {k}<Dollars label={`${label} ${k}`} value={c[key][k]} onChange={(v) => cfg((x) => { x[key][k] = v; })} /></label>);
   return <>
     <div className="card"><h2>Google Maps</h2><label>Browser key<input value={c.google_maps_key} autoComplete="off" spellCheck="false" placeholder="Not set. The builder uses OpenStreetMap." onChange={(e) => cfg((x) => { x.google_maps_key = e.target.value; })} /></label>
-      <p className="muted">Map keys are visible to anyone using the builder. In Google Cloud, limit this one to tools.growmail.com and the Maps JavaScript API before publishing.</p></div>
+      <p className="muted">Map keys are visible to anyone using the builder. In Google Cloud, limit this one to tools.growmail.com and to two APIs, Maps JavaScript API and Places API (New), before publishing. Places powers the address suggestions.</p></div>
     <div className="card"><h2>Rules</h2><div className="grid4">
       {PRODUCTS.map((p) => <label key={p}>{PRODUCT_NAMES[p]} minimum<Whole label={`${p} minimum`} value={c.minimums[p]} onChange={(v) => cfg((x) => { x.minimums[p] = v; })} />{p === 'LDP' && <small>Can’t go below {num(LDP_MIN)}</small>}</label>)}
       {['EDDM', 'SATURATION'].map((p) => <label key={p}>{PRODUCT_NAMES[p]} lead time, business days<Whole label={`${p} lead time`} value={c.lead_days[p]} onChange={(v) => cfg((x) => { x.lead_days[p] = v; })} /></label>)}

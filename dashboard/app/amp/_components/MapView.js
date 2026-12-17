@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import 'leaflet/dist/leaflet.css';
+import { loadGoogle } from '../_lib/google.js';
 
 // One small interface, two maps: Google when a key is set, otherwise
 // OpenStreetMap. Each returns { draw, restyle, fit, destroy }.
@@ -48,20 +49,6 @@ async function leafletMap(el, cb) {
     fit() { const b = routes?.getBounds(); if (b?.isValid()) map.fitBounds(b, { padding: [24, 24] }); },
     destroy() { size.disconnect(); routes?.remove(); areas?.remove(); map.remove(); },
   };
-}
-
-let googleReady;
-function loadGoogle(key) {
-  googleReady ??= new Promise((resolve, reject) => {
-    window.__ampGoogleReady = () => resolve(window.google.maps);
-    const s = document.createElement('script');
-    s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&v=quarterly&loading=async&callback=__ampGoogleReady`;
-    s.async = true;
-    s.onerror = () => reject(new Error('Google Maps did not load'));
-    document.head.append(s);
-    setTimeout(() => reject(new Error('Google Maps timed out')), 12000);
-  });
-  return googleReady;
 }
 
 async function googleMap(el, cb, key, dark) {
